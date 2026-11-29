@@ -1,14 +1,17 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Button, Card, Chip, DataTable, Skeleton } from '@/components/ui';
 import { EventsFeed } from '@/features/overview/EventsFeed';
-import { IntegrityPanel } from '@/features/overview/IntegrityPanel';
 import { VerifyModal } from '@/features/ledger/VerifyModal';
 import { useDashboard } from '@/data/hooks';
 import { formatLpm } from '@/lib/format';
+import { localSectorId } from '@/lib/localSector';
 
 export function LedgerPage() {
   const { data, isLoading } = useDashboard();
   const [verifyOpen, setVerifyOpen] = useState(false);
+  const onCloseVerify = useCallback(() => setVerifyOpen(false), []);
+  const onOpenVerify = useCallback(() => setVerifyOpen(true), []);
+  const localId = localSectorId();
 
   if (isLoading || !data) return <Skeleton className="h-64" />;
 
@@ -16,20 +19,11 @@ export function LedgerPage() {
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
         <h1 className="font-sans text-sm font-medium uppercase tracking-label">Ledger / Verify</h1>
-        <Button variant="outline" size="sm" onClick={() => setVerifyOpen(true)}>
+        <Button variant="outline" size="sm" onClick={onOpenVerify}>
           Verify on-chain
         </Button>
       </div>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <IntegrityPanel
-          chain={data.chain}
-          snapshots={data.snapshots}
-          chainConnected={data.chainConnected}
-          bridgeConnected={data.bridgeConnected}
-          onVerify={() => setVerifyOpen(true)}
-        />
-        <EventsFeed events={data.events} />
-      </div>
+      <EventsFeed events={data.events} showLedgerLink={false} />
       <Card className="space-y-3">
         <h2 className="label-caps">Telemetry snapshots</h2>
         <DataTable
@@ -52,11 +46,7 @@ export function LedgerPage() {
           ]}
         />
       </Card>
-      <VerifyModal
-        open={verifyOpen}
-        onClose={() => setVerifyOpen(false)}
-        defaultSectorId={data.selectedSectorId}
-      />
+      <VerifyModal open={verifyOpen} onClose={onCloseVerify} defaultSectorId={localId} />
     </div>
   );
 }

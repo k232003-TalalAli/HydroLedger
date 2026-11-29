@@ -11,12 +11,12 @@ export function KpiStrip({ kpis }: KpiStripProps) {
 
   return (
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" aria-live="polite">
-      <Kpi label="Upstream (avg)" value={formatLpm(kpis.totalUpstreamLpm)} unit="L/min" />
-      <Kpi label="Downstream (sum)" value={formatLpm(kpis.totalDownstreamLpm)} unit="L/min" />
+      <Kpi label="Upstream" value={formatLpm(kpis.totalUpstreamLpm)} unit="L/min" />
+      <Kpi label="Downstream" value={formatLpm(kpis.totalDownstreamLpm)} unit="L/min" />
       <Kpi
-        label="ΔQ loss (sum)"
+        label="ΔQ loss"
         value={formatLpm(kpis.totalDeltaQLpm)}
-        unit={`threshold ε ${kpis.leakThresholdLpm.toFixed(1)} L/min`}
+        unit="L/min"
         warning={lossWarn}
       />
       <Kpi
@@ -26,9 +26,9 @@ export function KpiStrip({ kpis }: KpiStripProps) {
         hazard={kpis.criticalAlerts > 0}
       />
       <Kpi
-        label="Valves / sectors"
-        value={`${kpis.valvesClosed} closed`}
-        unit={`${kpis.sectorsOnline}/${kpis.sectorsTotal} sectors online`}
+        label="Sectors online"
+        value={`${kpis.sectorsOnline}/${kpis.sectorsTotal}`}
+        unit={kpis.valvesClosed > 0 ? `${kpis.valvesClosed} valve closed` : 'all valves open'}
       />
     </div>
   );

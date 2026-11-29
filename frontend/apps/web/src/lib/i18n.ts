@@ -14,7 +14,6 @@ const strings = {
   'topbar.switchNetwork': 'Switch network',
   'topbar.notifications': 'Notifications',
   'role.citizen': 'Citizen',
-  'role.operator': 'Operator',
   'role.admin': 'Admin',
   'network.connected': 'Connected',
   'network.lagging': 'Lagging',

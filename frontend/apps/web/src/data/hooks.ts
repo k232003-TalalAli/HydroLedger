@@ -59,12 +59,14 @@ export function useCitizenDashboard() {
   });
 }
 
-/** Live dashboard actions. Valve status is chain-only; Open publishes MQTT for aggregator re-arm. */
+/** Live dashboard actions. Valve status is chain-only; Open/Close publish MQTT for local sector. */
 export function useDashboardActions() {
+  const acknowledgeAlert = useSessionStore((s) => s.acknowledgeAlert);
   return {
     openValve: (sectorId: SectorId) => {
       liveOpenValve(sectorId);
     },
     selectSector: (id: SectorId) => setLiveSelectedSector(id),
+    acknowledgeAlert,
   };
 }

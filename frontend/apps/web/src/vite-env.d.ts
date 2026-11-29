@@ -10,7 +10,8 @@ interface ImportMetaEnv {
   readonly VITE_TELEMETRY_ADDRESS: string;
   readonly VITE_BRIDGE_WS_URL: string;
   readonly VITE_CONTRACT_ADDRESS: string;
-  readonly VITE_DEV_ROLE_SWITCHER: string;
+  /** Comma-separated admin MetaMask addresses (deployer + reporters). */
+  readonly VITE_ADMIN_ADDRESSES: string;
   /** This laptop's sector for live MQTT (e.g. Sector_C). */
   readonly VITE_LOCAL_SECTOR_ID: string;
 }

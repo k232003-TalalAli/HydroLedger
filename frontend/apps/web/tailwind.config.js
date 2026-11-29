@@ -13,8 +13,13 @@ export default {
         'accent-ink': 'var(--accent-ink)',
       },
       fontFamily: {
-        sans: ['"Space Grotesk"', 'system-ui', 'sans-serif'],
-        mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace'],
+        sans: ['"Instrument Sans"', 'system-ui', 'sans-serif'],
+        mono: ['"DM Mono"', 'ui-monospace', 'monospace'],
+      },
+      fontSize: {
+        xs: ['13px', { lineHeight: '1.35' }],
+        sm: ['15px', { lineHeight: '1.4' }],
+        base: ['17px', { lineHeight: '1.5' }],
       },
       borderRadius: {
         card: '4px',

@@ -1,55 +1,60 @@
-import type { Role } from '@hydroledger/shared';
-import { ROLES } from '@hydroledger/shared';
-import { Button, Chip, StatusGlyph, type StatusKind } from '@/components/ui';
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Button, Chip } from '@/components/ui';
 import { t } from '@/lib/i18n';
 import { truncateHash } from '@/lib/format';
-import { isDevRoleSwitcherEnabled, useSessionStore, type NetworkHealth } from '@/store/session';
+import { useSessionStore } from '@/store/session';
 import { Logo } from './Logo';
 import { ScenarioSwitcher } from './ScenarioSwitcher';
 
-function networkToStatus(health: NetworkHealth): StatusKind {
-  if (health === 'connected') return 'normal';
-  if (health === 'lagging') return 'warning';
-  return 'offline';
-}
-
 export function TopBar() {
+  const navigate = useNavigate();
   const role = useSessionStore((s) => s.role);
-  const setRole = useSessionStore((s) => s.setRole);
   const walletAddress = useSessionStore((s) => s.walletAddress);
-  const setWalletAddress = useSessionStore((s) => s.setWalletAddress);
-  const chainName = useSessionStore((s) => s.chainName);
-  const blockNumber = useSessionStore((s) => s.blockNumber);
-  const networkHealth = useSessionStore((s) => s.networkHealth);
+  const connectWallet = useSessionStore((s) => s.connectWallet);
+  const disconnectWallet = useSessionStore((s) => s.disconnectWallet);
   const activeAlertCount = useSessionStore((s) => s.activeAlertCount);
-  const showRoleSwitcher = isDevRoleSwitcherEnabled();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const onWalletClick = async () => {
+    setMessage(null);
+    if (walletAddress) {
+      const ok = window.confirm('Disconnect wallet and return to citizen (read-only) view?');
+      if (!ok) return;
+      disconnectWallet();
+      navigate('/', { replace: true });
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await connectWallet();
+      if (!result.ok) {
+        setMessage(result.message);
+        return;
+      }
+      navigate('/', { replace: true });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
-    <header className="flex h-14 shrink-0 items-center gap-4 border-b border-border bg-bg px-4">
+    <header className="relative flex h-14 shrink-0 items-center gap-4 border-b border-border bg-bg px-4">
       <Logo />
 
-      <div className="ml-2 hidden items-center gap-2 md:flex">
-        <StatusGlyph
-          status={networkToStatus(networkHealth)}
-          label={t(`network.status.${networkHealth}`)}
-          showLabel={false}
-        />
-        <span className="font-mono text-[11px] text-text-2">
-          {chainName}
-          {blockNumber != null ? ` · #${blockNumber.toLocaleString()}` : ''}
-        </span>
-        <span className="sr-only">{t(`network.status.${networkHealth}`)}</span>
-      </div>
-
       <div className="ml-auto flex items-center gap-2">
+        <ScenarioSwitcher />
+
         <button
           type="button"
           className="relative inline-flex h-9 w-9 items-center justify-center rounded-btn border border-border text-text hover:border-accent"
           aria-label={t('topbar.notifications')}
+          onClick={() => navigate('/alerts')}
         >
           <BellIcon />
           {activeAlertCount > 0 ? (
-            <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-btn bg-accent px-1 font-mono text-[10px] text-accent-ink">
+            <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-btn bg-accent px-1 font-mono text-xs text-accent-ink">
               {activeAlertCount}
             </span>
           ) : null}
@@ -59,37 +64,16 @@ export function TopBar() {
           <span className="uppercase tracking-label">{t(`role.${role}`)}</span>
         </Chip>
 
-        {showRoleSwitcher ? (
-          <>
-            <ScenarioSwitcher />
-            <label className="hidden items-center gap-1 sm:flex">
-              <span className="sr-only">Dev role switcher</span>
-              <select
-                className="h-8 rounded-btn border border-border bg-surface px-2 font-mono text-[11px] text-text"
-                value={role}
-                onChange={(e) => setRole(e.target.value as Role)}
-                aria-label="Switch role (dev)"
-              >
-                {ROLES.map((r) => (
-                  <option key={r} value={r}>
-                    {t(`role.${r}`)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </>
-        ) : null}
-
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() =>
-            setWalletAddress(walletAddress ? null : '0x9f3a12AbCdEf9876543210FeDcBa0987654321c21e')
-          }
-        >
+        <Button variant="outline" size="sm" onClick={() => void onWalletClick()} disabled={busy}>
           {walletAddress ? truncateHash(walletAddress) : t('topbar.connectWallet')}
         </Button>
       </div>
+
+      {message ? (
+        <p className="absolute right-4 top-14 z-20 max-w-sm rounded-btn border border-border bg-surface px-3 py-2 font-mono text-sm text-text shadow-panel">
+          {message}
+        </p>
+      ) : null}
     </header>
   );
 }

@@ -20,12 +20,6 @@ export function ValvesPage() {
   return (
     <div className="space-y-4">
       <h1 className="font-sans text-sm font-medium uppercase tracking-label">Valves</h1>
-      <p className="text-sm text-text-2">
-        Valve open/closed status is always from the chain. For this laptop&apos;s sector (
-        <span className="font-mono">{localId}</span>), Open publishes MQTT{' '}
-        <code>OPEN_VALVE</code> to re-arm the aggregator; on-chain reopen still needs Laptop A
-        owner-reset / <code>reset-sector</code>. Other sectors are read-only.
-      </p>
       {data.awaitingOwnerReset ? (
         <p className="text-sm text-accent" role="status">
           Awaiting on-chain owner reset for <span className="font-mono">{localId}</span>.
@@ -34,17 +28,22 @@ export function ValvesPage() {
       <div className="grid gap-3 md:grid-cols-3">
         {data.sectors.map((s) => {
           const isLocal = s.id === localId;
+          const cause = s.closeCause !== 0 ? `Cause ${closeCauseLabel(s.closeCause)}` : null;
+          // Skip sub-minute stamps — local MQTT lastUpdated churn made Sector_C flicker.
+          const ageMs = s.lastUpdated ? Date.now() - new Date(s.lastUpdated).getTime() : 0;
+          const when =
+            cause && s.lastUpdated && ageMs >= 60_000
+              ? formatRelativeTime(s.lastUpdated)
+              : null;
+          const meta = [cause, when].filter(Boolean).join(' · ');
+
           return (
             <Card key={s.id} className="space-y-3">
               <div className="flex items-center justify-between">
                 <p className="font-mono text-lg">{s.id}</p>
                 <Chip accent={s.isValveClosed}>{s.isValveClosed ? 'CLOSED' : 'OPEN'}</Chip>
               </div>
-              <p className="text-xs text-text-2">
-                {isLocal ? 'Local sector (chain status)' : 'Remote (chain only)'} · Cause{' '}
-                {closeCauseLabel(s.closeCause)}
-                {s.lastUpdated ? ` · ${formatRelativeTime(s.lastUpdated)}` : ''}
-              </p>
+              {meta ? <p className="text-xs text-text-2">{meta}</p> : null}
               {canActuate && isLocal ? (
                 <Button
                   size="sm"
@@ -52,10 +51,8 @@ export function ValvesPage() {
                   disabled={!s.isValveClosed}
                   onClick={() => setPending(s.id)}
                 >
-                  Open (MQTT)
+                  Open
                 </Button>
-              ) : canActuate && !isLocal ? (
-                <p className="text-xs text-text-2">Actuation from this UI is local-sector only.</p>
               ) : null}
             </Card>
           );
@@ -84,9 +81,8 @@ export function ValvesPage() {
         }
       >
         <p className="text-sm text-text-2">
-          Publishes MQTT <code>OPEN_VALVE</code> (same as Node-RED). Clears the local aggregator
-          lock; on-chain reopen still needs Laptop A owner-reset if the registry shows closed. UI
-          status updates only when the chain changes.
+          Requests reopen via MQTT <code>OPEN_VALVE</code>. This sector stays locked until Laptop A
+          owner-reset lands and the chain shows the valve OPEN.
         </p>
       </Modal>
     </div>

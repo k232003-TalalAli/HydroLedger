@@ -25,14 +25,14 @@ describe('Sidebar role gating', () => {
     expect(visibleNavRoutes('citizen')).not.toContain('valves');
   });
 
-  it('shows valves for operator but not admin', () => {
-    useSessionStore.setState({ role: 'operator' });
+  it('shows valves and admin for admin', () => {
+    useSessionStore.setState({ role: 'admin' });
     render(
       <MemoryRouter>
         <Sidebar collapsed={false} onToggle={() => undefined} />
       </MemoryRouter>,
     );
     expect(screen.getByText('Valves')).toBeInTheDocument();
-    expect(screen.queryByText('Admin')).not.toBeInTheDocument();
+    expect(screen.getByText('Admin')).toBeInTheDocument();
   });
 });

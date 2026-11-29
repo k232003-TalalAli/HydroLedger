@@ -8,12 +8,14 @@ interface LiveFlowChartProps {
   series: FlowSample[];
   leakThreshold: number;
   title?: string;
+  showThreshold?: boolean;
 }
 
 export function LiveFlowChart({
   series,
   leakThreshold,
   title = 'Live flow · upstream vs downstream',
+  showThreshold = true,
 }: LiveFlowChartProps) {
   const elRef = useRef<HTMLDivElement>(null);
   const plotRef = useRef<uPlot | null>(null);
@@ -82,7 +84,9 @@ export function LiveFlowChart({
     <Card>
       <div className="mb-2 flex items-baseline justify-between gap-2">
         <h2 className="label-caps text-text">{title}</h2>
-        <p className="font-mono text-[10px] text-text-2">ε {leakThreshold.toFixed(1)}</p>
+        {showThreshold ? (
+          <p className="font-mono text-[10px] text-text-2">ε {leakThreshold.toFixed(1)}</p>
+        ) : null}
       </div>
       <div ref={elRef} className="w-full" />
     </Card>

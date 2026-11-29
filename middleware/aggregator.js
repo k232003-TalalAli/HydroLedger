@@ -333,20 +333,24 @@ function onValveMessage(config, state, payload) {
   if (!data || typeof data !== "object" || data.command !== "OPEN_VALVE") return;
   if (SELF_OPEN_REASONS.has(data.reason)) return; // our own publish coming back: already applied
 
-  // Local effect only. Nothing is written to the chain.
-  state.locked = false;
-  state.dailyVolumeUsed = 0;
-  state.breachCount = 0;
-  state.closeCause = CAUSE_NONE;
-  state.chainLogged = false;
-  state.chainClosedSeen = false;
-  state.pendingBreach = null;
-  saveState(config, state);
-  console.log("[RESET] OPEN_VALVE received — alert lock cleared and sector re-armed.");
-
-  if (!config.dryRun && state.chainValveClosed === true) {
-    console.warn("[RESET] The chain still reports this valve CLOSED, until the Bootnode approves the reset.");
+  // Manual OPEN_VALVE (dashboard / Node-RED) is a *request* for Laptop A owner-reset.
+  // Do NOT re-arm locally while the chain still shows CLOSED — stay locked until
+  // syncChain sees the registry open (owner reset observed) and clearLock runs.
+  if (!state.locked) {
+    console.log("[RESET] OPEN_VALVE received — already unlocked locally.");
+    return;
   }
+  if (!config.dryRun && state.chainValveClosed === false) {
+    // Chain already open (e.g. reset-sector landed before this message). Sync now.
+    console.log("[RESET] OPEN_VALVE received — chain already OPEN; clearing local lock.");
+    clearLock(state);
+    state.dailyVolumeUsed = 0;
+    saveState(config, state);
+    return;
+  }
+  console.log(
+    "[RESET] OPEN_VALVE received — local lock stays until Bootnode / chain shows valve OPEN."
+  );
 }
 
 function onFlowMessage(config, state, payload) {

@@ -2,9 +2,11 @@ import { Card, Skeleton } from '@/components/ui';
 import { LiveFlowChart } from '@/features/overview/LiveFlowChart';
 import { useDashboard } from '@/data/hooks';
 import { formatLpm } from '@/lib/format';
+import { localSectorId } from '@/lib/localSector';
 
 export function FlowPage() {
   const { data, isLoading } = useDashboard();
+  const localId = localSectorId();
   if (isLoading || !data) return <Skeleton className="h-64" />;
 
   return (
@@ -16,18 +18,15 @@ export function FlowPage() {
             <p className="label-caps">{s.name}</p>
             <p className="mt-2 font-mono text-sm text-text-2">up {formatLpm(s.upstreamFlowLpm)}</p>
             <p className="font-mono text-2xl font-bold">{formatLpm(s.downstreamFlowLpm)}</p>
-            <p className="text-xs text-text-2">
-              down L/min · ΔQ {formatLpm(s.deltaQLpm)} · {s.status}
-            </p>
+            <p className="text-xs text-text-2">down L/min</p>
           </Card>
         ))}
       </div>
       <LiveFlowChart
-        series={data.flowSeries.filter(
-          (s) => !s.sectorId || s.sectorId === data.selectedSectorId,
-        )}
+        series={data.flowSeries.filter((s) => !s.sectorId || s.sectorId === localId)}
         leakThreshold={data.kpis.leakThresholdLpm}
-        title={`Live flow · ${data.selectedSectorId}`}
+        title={`Live flow · ${localId}`}
+        showThreshold={false}
       />
     </div>
   );

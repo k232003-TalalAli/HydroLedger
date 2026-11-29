@@ -247,11 +247,13 @@ export function subscribeLive(fn: Listener): () => void {
 }
 
 export function setLiveSelectedSector(id: SectorId): void {
+  // Live chart stays locked to this laptop's sector.
+  if (id !== localSectorId()) return;
   state.selectedSectorId = id;
   emit();
 }
 
-/** Publish MQTT OPEN_VALVE (aggregator re-arm). UI valve state still follows chain. */
+/** Publish MQTT OPEN_VALVE (request only). Aggregator stays locked until chain shows OPEN. */
 export function liveOpenValve(sectorId: SectorId): void {
   if (sectorId !== localSectorId()) return;
   state.selectedSectorId = sectorId;

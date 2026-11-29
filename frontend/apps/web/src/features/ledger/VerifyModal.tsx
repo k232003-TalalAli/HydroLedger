@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { SECTOR_IDS, type SectorId } from '@hydroledger/shared';
 import { Button, Modal } from '@/components/ui';
 import { verifySectorOnChain } from '@/lib/chain';
@@ -9,10 +9,17 @@ interface VerifyModalProps {
   defaultSectorId?: SectorId;
 }
 
-export function VerifyModal({ open, onClose, defaultSectorId = 'Sector_B' }: VerifyModalProps) {
+function VerifyModalInner({ open, onClose, defaultSectorId = 'Sector_B' }: VerifyModalProps) {
   const [sectorId, setSectorId] = useState<SectorId>(defaultSectorId);
   const [result, setResult] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setSectorId(defaultSectorId);
+      setResult(null);
+    }
+  }, [open, defaultSectorId]);
 
   const run = async () => {
     setBusy(true);
@@ -44,13 +51,13 @@ export function VerifyModal({ open, onClose, defaultSectorId = 'Sector_B' }: Ver
       }
     >
       <div className="space-y-3 text-text">
-        <p className="text-xs text-text-2">
+        <p className="text-sm text-text-2">
           Reads WaterQuotaRegistry.sectorRegistry via Besu RPC. This backend has no Merkle batches.
         </p>
         <label className="flex flex-wrap items-center gap-2 text-sm">
           Sector
           <select
-            className="h-8 rounded-btn border border-border bg-bg px-2 font-mono text-xs"
+            className="h-8 rounded-btn border border-border bg-bg px-2 font-mono text-sm"
             value={sectorId}
             onChange={(e) => setSectorId(e.target.value as SectorId)}
           >
@@ -70,3 +77,12 @@ export function VerifyModal({ open, onClose, defaultSectorId = 'Sector_B' }: Ver
     </Modal>
   );
 }
+
+/** Prevent live poll re-renders from remounting / resetting the sector <select>. */
+export const VerifyModal = memo(VerifyModalInner, (prev, next) => {
+  return (
+    prev.open === next.open &&
+    prev.onClose === next.onClose &&
+    prev.defaultSectorId === next.defaultSectorId
+  );
+});

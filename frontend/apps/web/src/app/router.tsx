@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from '@/components/shell/AppShell';
 import { RequireRole } from '@/components/shell/RequireRole';
+import { WalletBootstrap } from '@/components/shell/WalletBootstrap';
 import { OverviewPage } from '@/features/overview/OverviewPage';
 import { FlowPage } from '@/features/flow/FlowPage';
 import { AlertsPage } from '@/features/alerts/AlertsPage';
@@ -9,7 +10,6 @@ import { LedgerPage } from '@/features/ledger/LedgerPage';
 import { ValvesPage } from '@/features/valves/ValvesPage';
 import { ReportsPage } from '@/features/reports/ReportsPage';
 import { AdminPage } from '@/features/admin/AdminPage';
-import { CitizenPage } from '@/features/public/CitizenPage';
 import type { AppRoute } from '@hydroledger/shared';
 import type { ReactNode } from 'react';
 
@@ -20,10 +20,17 @@ function Guarded({ route, children }: { route: AppRoute; children: ReactNode }) 
 export function AppRouter() {
   return (
     <BrowserRouter>
+      <WalletBootstrap />
       <Routes>
-        <Route path="/public" element={<CitizenPage />} />
         <Route element={<AppShell />}>
-          <Route index element={<OverviewPage />} />
+          <Route
+            index
+            element={
+              <Guarded route="overview">
+                <OverviewPage />
+              </Guarded>
+            }
+          />
           <Route
             path="flow"
             element={

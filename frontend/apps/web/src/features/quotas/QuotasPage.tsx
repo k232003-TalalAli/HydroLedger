@@ -9,9 +9,6 @@ export function QuotasPage() {
   return (
     <div className="space-y-4">
       <h1 className="font-sans text-sm font-medium uppercase tracking-label">Quotas</h1>
-      <p className="text-sm text-text-2">
-        On-chain daily volume vs quota. Day length: {data.chain.dayLengthSeconds}s (demo often 600).
-      </p>
       <QuotaBars sectors={data.sectors} />
     </div>
   );

@@ -9,9 +9,6 @@ export function QuotaBars({ sectors }: QuotaBarsProps) {
   return (
     <Card className="space-y-4">
       <h2 className="label-caps text-text">Sector quotas</h2>
-      <p className="text-xs text-text-2">
-        From WaterQuotaRegistry (volume ×100 on-chain). Demo day length often 600 s.
-      </p>
       {sectors.map((s) => {
         const pct =
           s.dailyQuotaLimitL > 0 ? (s.dailyVolumeUsedL / s.dailyQuotaLimitL) * 100 : 0;

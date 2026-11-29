@@ -13,6 +13,8 @@ export default defineConfig({
     },
   },
   server: {
+    host: true, // listen on 0.0.0.0 + :: so Chrome (IPv4 localhost) works
     port: 5173,
   },
 });
+

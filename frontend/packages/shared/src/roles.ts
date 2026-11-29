@@ -1,6 +1,6 @@
 /** Role and permission map (FR UI gating + future API RBAC). */
 
-export const ROLES = ['citizen', 'operator', 'admin'] as const;
+export const ROLES = ['citizen', 'admin'] as const;
 export type Role = (typeof ROLES)[number];
 
 export const ROUTES = [
@@ -12,7 +12,6 @@ export const ROUTES = [
   'valves',
   'reports',
   'admin',
-  'public',
 ] as const;
 export type AppRoute = (typeof ROUTES)[number];
 
@@ -44,19 +43,6 @@ const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'view:ledger',
     'view:reports',
   ],
-  operator: [
-    'view:overview',
-    'view:flow',
-    'view:alerts',
-    'view:alerts:full',
-    'view:quotas',
-    'view:ledger',
-    'view:valves',
-    'action:valve:isolate',
-    'view:reports',
-    'action:report:generate',
-    'action:alert:acknowledge',
-  ],
   admin: [
     'view:overview',
     'view:flow',
@@ -75,7 +61,7 @@ const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   ],
 };
 
-const ROUTE_PERMISSION: Record<AppRoute, Permission | null> = {
+const ROUTE_PERMISSION: Record<AppRoute, Permission> = {
   overview: 'view:overview',
   flow: 'view:flow',
   alerts: 'view:alerts',
@@ -84,7 +70,6 @@ const ROUTE_PERMISSION: Record<AppRoute, Permission | null> = {
   valves: 'view:valves',
   reports: 'view:reports',
   admin: 'view:admin',
-  public: null,
 };
 
 export function hasPermission(role: Role, permission: Permission): boolean {
@@ -92,12 +77,10 @@ export function hasPermission(role: Role, permission: Permission): boolean {
 }
 
 export function canAccessRoute(role: Role, route: AppRoute): boolean {
-  const required = ROUTE_PERMISSION[route];
-  if (required === null) return true;
-  return hasPermission(role, required);
+  return hasPermission(role, ROUTE_PERMISSION[route]);
 }
 
 /** Sidebar items visible for a role (hidden, not disabled). */
 export function visibleNavRoutes(role: Role): AppRoute[] {
-  return ROUTES.filter((route) => route !== 'public' && canAccessRoute(role, route));
+  return ROUTES.filter((route) => canAccessRoute(role, route));
 }
