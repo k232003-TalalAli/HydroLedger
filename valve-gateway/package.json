@@ -1,0 +1,13 @@
+{
+  "name": "hydroledger-valve-gateway",
+  "private": true,
+  "version": "0.1.0",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "mqtt": "^5.10.4"
+  }
+}

@@ -3,7 +3,7 @@ import { hasPermission, type Role } from '@hydroledger/shared';
 import { Button, Card, Chip, StatusGlyph } from '@/components/ui';
 import { formatRelativeTime, truncateHash } from '@/lib/format';
 
-export type AlertsPanelVariant = 'overview' | 'inbox';
+export type AlertsPanelVariant = 'overview' | 'page';
 
 interface AlertsPanelProps {
   alerts: Alert[];
@@ -13,6 +13,7 @@ interface AlertsPanelProps {
   /** True when local sector valve is closed on-chain. */
   localValveClosed: boolean;
   onAcknowledge?: (alertId: string) => void;
+  onIsolate?: (sectorId: SectorId) => void;
   onOpenValve?: (sectorId: SectorId) => void;
   onDetails?: (alert: Alert) => void;
 }
@@ -24,33 +25,30 @@ export function AlertsPanel({
   localSectorId,
   localValveClosed,
   onAcknowledge,
+  onIsolate,
   onOpenValve,
   onDetails,
 }: AlertsPanelProps) {
-  const canAck = hasPermission(role, 'action:alert:acknowledge') && onAcknowledge;
-  const canOpen = hasPermission(role, 'action:valve:isolate') && onOpenValve;
+  const canAck = variant === 'overview' && hasPermission(role, 'action:alert:acknowledge') && onAcknowledge;
+  const canIsolate = variant === 'page' && hasPermission(role, 'action:valve:isolate') && onIsolate;
+  const canOpen = variant === 'page' && hasPermission(role, 'action:valve:isolate') && onOpenValve;
   const sorted = [...alerts].sort(
     (a, b) => new Date(b.detectedAt).getTime() - new Date(a.detectedAt).getTime(),
   );
 
   return (
     <Card className="space-y-3">
-      <h2 className="label-caps text-text">
-        {variant === 'overview' ? 'Active alerts' : 'Acknowledged alerts'}
-      </h2>
+      <h2 className="label-caps text-text">{variant === 'overview' ? 'Active alerts' : 'Alerts'}</h2>
       {sorted.length === 0 ? (
         <p className="text-sm text-text-2">
-          {variant === 'overview' ? 'No active alerts.' : 'No acknowledged alerts yet.'}
+          {variant === 'overview' ? 'No active alerts.' : 'No alerts.'}
         </p>
       ) : (
         <ul className="space-y-3">
           {sorted.map((a) => {
-            const showOpen =
-              variant === 'inbox' &&
-              canOpen &&
-              a.sectorId === localSectorId &&
-              localValveClosed &&
-              (a.reason === 'ANOMALY_DETECTED' || a.reason === 'QUOTA_EXCEEDED');
+            const isLocal = a.sectorId === localSectorId;
+            const showIsolate = Boolean(canIsolate && isLocal && !localValveClosed);
+            const showOpen = Boolean(canOpen && isLocal && localValveClosed);
             return (
               <li
                 key={a.id}
@@ -83,19 +81,24 @@ export function AlertsPanel({
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-1">
-                    {variant === 'overview' && canAck ? (
+                    {canAck ? (
                       <Button size="sm" onClick={() => onAcknowledge(a.id)}>
                         Acknowledge
                       </Button>
                     ) : null}
-                    {variant === 'inbox' && onDetails ? (
-                      <Button variant="ghost" size="sm" onClick={() => onDetails(a)}>
-                        Details
+                    {showIsolate ? (
+                      <Button size="sm" onClick={() => void onIsolate?.(a.sectorId)}>
+                        Isolate
                       </Button>
                     ) : null}
                     {showOpen ? (
-                      <Button size="sm" onClick={() => onOpenValve(a.sectorId)}>
+                      <Button size="sm" onClick={() => void onOpenValve?.(a.sectorId)}>
                         Open valve
+                      </Button>
+                    ) : null}
+                    {variant === 'page' && onDetails ? (
+                      <Button variant="ghost" size="sm" onClick={() => onDetails(a)}>
+                        Details
                       </Button>
                     ) : null}
                   </div>

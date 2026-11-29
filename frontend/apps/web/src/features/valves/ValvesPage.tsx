@@ -71,7 +71,7 @@ export function ValvesPage() {
             <Button
               onClick={() => {
                 if (!pending) return;
-                openValve(pending);
+                void openValve(pending);
                 setPending(null);
               }}
             >

@@ -3,10 +3,12 @@ node_modules/
 
 # secrets: never commit
 .env
+.local-secrets.json
 wallets.local.json
 blockchain/besu-net/node*/key
 
 # local / generated
+*.log
 state/
 artifacts/
 cache/

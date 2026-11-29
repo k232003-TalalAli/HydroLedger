@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import type { Alert } from '@hydroledger/shared';
 import { hasPermission } from '@hydroledger/shared';
 import { Modal, Skeleton } from '@/components/ui';
@@ -10,25 +10,10 @@ import { localSectorId } from '@/lib/localSector';
 export function AlertsPage() {
   const { data, isLoading } = useDashboard();
   const role = useSessionStore((s) => s.role);
-  const isAlertAcknowledged = useSessionStore((s) => s.isAlertAcknowledged);
-  const { openValve, acknowledgeAlert } = useDashboardActions();
+  const { openValve, closeValve } = useDashboardActions();
   const [detail, setDetail] = useState<Alert | null>(null);
   const localId = localSectorId();
   const canActuate = hasPermission(role, 'action:valve:isolate');
-  const canAck = hasPermission(role, 'action:alert:acknowledge');
-
-  const unackedActive = useMemo(
-    () =>
-      (data?.alerts ?? []).filter(
-        (a) => a.status === 'active' && !isAlertAcknowledged(a.id),
-      ),
-    [data, isAlertAcknowledged],
-  );
-
-  const acked = useMemo(
-    () => (data?.alerts ?? []).filter((a) => isAlertAcknowledged(a.id)),
-    [data, isAlertAcknowledged],
-  );
 
   if (isLoading || !data) return <Skeleton className="h-64" />;
 
@@ -45,20 +30,12 @@ export function AlertsPage() {
       ) : null}
 
       <AlertsPanel
-        variant="overview"
-        alerts={unackedActive}
+        variant="page"
+        alerts={data.alerts}
         role={role}
         localSectorId={localId}
         localValveClosed={localValveClosed}
-        onAcknowledge={canAck ? acknowledgeAlert : undefined}
-      />
-
-      <AlertsPanel
-        variant="inbox"
-        alerts={acked}
-        role={role}
-        localSectorId={localId}
-        localValveClosed={localValveClosed}
+        onIsolate={canActuate ? closeValve : undefined}
         onOpenValve={canActuate ? openValve : undefined}
         onDetails={setDetail}
       />

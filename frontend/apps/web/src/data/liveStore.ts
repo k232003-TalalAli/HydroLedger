@@ -10,7 +10,7 @@ import {
   type SectorId,
   type SectorStateView,
 } from '@hydroledger/shared';
-import { parseSensorFlow, publishValve, subscribeBridge } from '@/lib/bridge';
+import { parseSensorFlow, subscribeBridge } from '@/lib/bridge';
 import { readChainState } from '@/lib/chain';
 import { localSectorId } from '@/lib/localSector';
 
@@ -253,12 +253,19 @@ export function setLiveSelectedSector(id: SectorId): void {
   emit();
 }
 
-/** Publish MQTT OPEN_VALVE (request only). Aggregator stays locked until chain shows OPEN. */
+/** Mark that an OPEN request was sent; valve status still follows chain. */
 export function liveOpenValve(sectorId: SectorId): void {
   if (sectorId !== localSectorId()) return;
   state.selectedSectorId = sectorId;
   state.mqttOpenPending = true;
-  publishValve({ command: 'OPEN_VALVE' });
+  emit();
+}
+
+/** Mark that a CLOSE request was sent; chain updates remain authoritative. */
+export function liveCloseValve(sectorId: SectorId): void {
+  if (sectorId !== localSectorId()) return;
+  state.selectedSectorId = sectorId;
+  state.mqttOpenPending = false;
   emit();
 }
 

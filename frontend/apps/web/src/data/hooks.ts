@@ -4,11 +4,14 @@ import type { SectorId } from '@hydroledger/shared';
 import {
   getLiveCitizenSnapshot,
   getLiveSnapshot,
+  liveCloseValve,
   liveOpenValve,
   setLiveSelectedSector,
   startLiveStore,
   subscribeLive,
 } from './liveStore';
+import { relayValveAction } from '@/lib/relay';
+import { localSectorId } from '@/lib/localSector';
 import { useSessionStore } from '@/store/session';
 
 export const queryKeys = {
@@ -61,10 +64,17 @@ export function useCitizenDashboard() {
 
 /** Live dashboard actions. Valve status is chain-only; Open/Close publish MQTT for local sector. */
 export function useDashboardActions() {
+  const adminSector = useSessionStore((s) => s.adminSector);
   const acknowledgeAlert = useSessionStore((s) => s.acknowledgeAlert);
+  const sectorForCommand = adminSector ?? localSectorId();
   return {
-    openValve: (sectorId: SectorId) => {
+    openValve: async (sectorId: SectorId) => {
+      await relayValveAction('OPEN_VALVE', sectorForCommand);
       liveOpenValve(sectorId);
+    },
+    closeValve: async (sectorId: SectorId) => {
+      await relayValveAction('CLOSE_VALVE', sectorForCommand);
+      liveCloseValve(sectorId);
     },
     selectSector: (id: SectorId) => setLiveSelectedSector(id),
     acknowledgeAlert,

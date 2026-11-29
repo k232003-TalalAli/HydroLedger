@@ -42,7 +42,7 @@ export async function requestAccounts(): Promise<string[]> {
   const accounts = (await window.ethereum.request({
     method: 'eth_requestAccounts',
   })) as string[];
-  return accounts.map((a) => a.toLowerCase());
+  return accounts;
 }
 
 export async function getAccounts(): Promise<string[]> {
@@ -50,14 +50,14 @@ export async function getAccounts(): Promise<string[]> {
   const accounts = (await window.ethereum.request({
     method: 'eth_accounts',
   })) as string[];
-  return accounts.map((a) => a.toLowerCase());
+  return accounts;
 }
 
 export function readStoredWallet(): string | null {
   try {
     const v = localStorage.getItem(WALLET_STORAGE_KEY);
     if (!v || !/^0x[a-fA-F0-9]{40}$/.test(v)) return null;
-    return v.toLowerCase();
+    return v;
   } catch {
     return null;
   }
@@ -66,7 +66,7 @@ export function readStoredWallet(): string | null {
 export function writeStoredWallet(address: string | null): void {
   try {
     if (!address) localStorage.removeItem(WALLET_STORAGE_KEY);
-    else localStorage.setItem(WALLET_STORAGE_KEY, address.toLowerCase());
+    else localStorage.setItem(WALLET_STORAGE_KEY, address);
   } catch {
     /* ignore quota / private mode */
   }

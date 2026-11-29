@@ -71,7 +71,7 @@ function main() {
 
 function start(config, state, chain) {
   const client = mqtt.connect(config.mqttUrl);
-  wireMqtt(client, config, state);
+  wireMqtt(client, config, state, chain);
 
   // Valve protection starts first and never waits for the chain.
   setInterval(safe("evaluate", () => evaluate(config, state, chain)), config.evalIntervalSec * 1000);
@@ -290,7 +290,7 @@ function loadPersistedState(config, state) {
 // ---------------------------------------------------------------------------
 // MQTT
 // ---------------------------------------------------------------------------
-function wireMqtt(client, config, state) {
+function wireMqtt(client, config, state, chain) {
   state.client = client;
   client.on("connect", () => {
     console.log(`[MQTT] Connected to ${config.mqttUrl}`);
@@ -315,7 +315,7 @@ function wireMqtt(client, config, state) {
 
   client.on("message", (topic, payload) => {
     try {
-      if (topic === "actuation/valve") onValveMessage(config, state, payload);
+      if (topic === "actuation/valve") onValveMessage(config, state, chain, payload);
       else if (topic === "sensor/flow") onFlowMessage(config, state, payload);
     } catch (err) {
       console.error("[ERROR] Message handler:", err.message);
@@ -323,14 +323,30 @@ function wireMqtt(client, config, state) {
   });
 }
 
-function onValveMessage(config, state, payload) {
+function onValveMessage(config, state, chain, payload) {
   let data;
   try {
     data = JSON.parse(payload.toString());
   } catch {
     return;
   }
-  if (!data || typeof data !== "object" || data.command !== "OPEN_VALVE") return;
+  if (!data || typeof data !== "object" || typeof data.command !== "string") return;
+  if (data.command === "CLOSE_VALVE") {
+    if (state.locked) {
+      console.log("[CLOSE] CLOSE_VALVE received — already locked.");
+      return;
+    }
+    // Manual/admin close must take the same path as a real breach:
+    // lock locally first, then write closed state on-chain.
+    // Force a deterministic leak-level delta so the registry closes immediately.
+    const upstreamNow = Number(state.sensors[config.upstreamNodeId]?.value) || 0;
+    const forcedUpstream = Math.max(upstreamNow, state.leakThreshold + 1);
+    state.sensors[config.upstreamNodeId] = { value: forcedUpstream, timestamp: Date.now() };
+    triggerBreach(config, state, chain, "ANOMALY_DETECTED", 0, forcedUpstream);
+    console.log("[CLOSE] CLOSE_VALVE received — locked locally and queued on-chain close.");
+    return;
+  }
+  if (data.command !== "OPEN_VALVE") return;
   if (SELF_OPEN_REASONS.has(data.reason)) return; // our own publish coming back: already applied
 
   // Manual OPEN_VALVE (dashboard / Node-RED) is a *request* for Laptop A owner-reset.

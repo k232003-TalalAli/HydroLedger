@@ -3,12 +3,11 @@ import { create } from 'zustand';
 import {
   getAccounts,
   hasEthereumProvider,
-  isAllowlisted,
-  readStoredWallet,
   requestAccounts,
-  resolveRole,
+  readStoredWallet,
   writeStoredWallet,
 } from '@/lib/wallet';
+import { readRelaySession, relayLogin, writeRelaySession, type RelaySector } from '@/lib/relay';
 
 export type NetworkHealth = 'connected' | 'lagging' | 'unreachable';
 
@@ -19,6 +18,7 @@ export type WalletConnectResult =
 interface SessionState {
   role: Role;
   walletAddress: string | null;
+  adminSector: RelaySector;
   chainName: string;
   blockNumber: number | null;
   networkHealth: NetworkHealth;
@@ -39,16 +39,16 @@ interface SessionState {
 const chainName = import.meta.env.VITE_CHAIN_NAME ?? 'Besu 1338';
 
 function applyWallet(address: string | null) {
-  writeStoredWallet(address);
+  writeStoredWallet(address ?? null);
   return {
-    walletAddress: address,
-    role: resolveRole(address) as Role,
+    walletAddress: address ?? null,
   };
 }
 
 export const useSessionStore = create<SessionState>((set, get) => ({
   role: 'citizen',
   walletAddress: null,
+  adminSector: null,
   chainName,
   blockNumber: 1_842_901,
   networkHealth: 'connected',
@@ -70,15 +70,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       if (!address) {
         return { ok: false, reason: 'no_account', message: 'No MetaMask account returned.' };
       }
-      if (!isAllowlisted(address)) {
-        set({ ...applyWallet(null), walletReady: true });
-        return {
-          ok: false,
-          reason: 'not_allowlisted',
-          message: 'Wallet not authorized as admin.',
-        };
-      }
-      set({ ...applyWallet(address), walletReady: true });
+      const session = await relayLogin(address);
+      set({
+        ...applyWallet(address),
+        role: session.role === 'admin' ? 'admin' : 'citizen',
+        adminSector: session.sector,
+        walletReady: true,
+      });
       return { ok: true, address };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Wallet connection failed.';
@@ -90,25 +88,39 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   disconnectWallet: () => {
-    set({ ...applyWallet(null), walletReady: true });
+    writeRelaySession(null);
+    set({ ...applyWallet(null), role: 'citizen', adminSector: null, walletReady: true });
   },
 
   hydrateWallet: async () => {
+    const relay = readRelaySession();
+    if (!relay) {
+      set({ ...applyWallet(null), role: 'citizen', adminSector: null, walletReady: true });
+      return;
+    }
     const stored = readStoredWallet();
     if (!stored || !hasEthereumProvider()) {
-      set({ ...applyWallet(null), walletReady: true });
+      writeRelaySession(null);
+      set({ ...applyWallet(null), role: 'citizen', adminSector: null, walletReady: true });
       return;
     }
     try {
       const accounts = await getAccounts();
       const current = accounts[0] ?? null;
-      if (current && current === stored && isAllowlisted(current)) {
-        set({ ...applyWallet(current), walletReady: true });
+      if (current && current.toLowerCase() === stored.toLowerCase()) {
+        set({
+          ...applyWallet(current),
+          role: relay.role === 'admin' ? 'admin' : 'citizen',
+          adminSector: relay.sector,
+          walletReady: true,
+        });
         return;
       }
-      set({ ...applyWallet(null), walletReady: true });
+      writeRelaySession(null);
+      set({ ...applyWallet(null), role: 'citizen', adminSector: null, walletReady: true });
     } catch {
-      set({ ...applyWallet(null), walletReady: true });
+      writeRelaySession(null);
+      set({ ...applyWallet(null), role: 'citizen', adminSector: null, walletReady: true });
     }
   },
 
@@ -127,13 +139,19 @@ export function bindWalletAccountListener(): () => void {
   if (!hasEthereumProvider() || !window.ethereum?.on) return () => undefined;
 
   const onAccounts = (accounts: unknown) => {
-    const list = Array.isArray(accounts) ? (accounts as string[]).map((a) => a.toLowerCase()) : [];
+    const list = Array.isArray(accounts) ? (accounts as string[]) : [];
     const next = list[0] ?? null;
-    if (!next || !isAllowlisted(next)) {
-      useSessionStore.setState({ ...applyWallet(null) });
+    const relay = readRelaySession();
+    if (!next || !relay || relay.address.toLowerCase() !== next.toLowerCase()) {
+      writeRelaySession(null);
+      useSessionStore.setState({ ...applyWallet(null), role: 'citizen', adminSector: null });
       return;
     }
-    useSessionStore.setState({ ...applyWallet(next) });
+    useSessionStore.setState({
+      ...applyWallet(next),
+      role: relay.role === 'admin' ? 'admin' : 'citizen',
+      adminSector: relay.sector,
+    });
   };
 
   window.ethereum.on('accountsChanged', onAccounts);
