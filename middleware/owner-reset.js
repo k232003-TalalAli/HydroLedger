@@ -21,7 +21,7 @@
  *   hydro-contracts/deployments/besu.json   registry address
  *
  * For B and C the broker on their laptop must accept connections from the Tailscale network
- * (see broker/mosquitto-tailnet.conf).
+ * (see broker/mosquitto.conf).
  */
 const fs = require("fs");
 const path = require("path");
