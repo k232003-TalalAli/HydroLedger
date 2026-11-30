@@ -26,7 +26,7 @@ export function StatusGlyph({ status, label, showLabel = true, className = '' }:
       <span aria-hidden="true" className="inline-flex h-3.5 w-3.5 items-center justify-center">
         {status === 'normal' && <span className="block h-3 w-3 rounded-full border border-text" />}
         {status === 'warning' && (
-          <svg viewBox="0 0 12 12" className="h-3.5 w-3.5 fill-accent" aria-hidden>
+          <svg viewBox="0 0 12 12" className="h-3.5 w-3.5 fill-alert" aria-hidden>
             <polygon points="6,1 11,11 1,11" />
           </svg>
         )}
@@ -34,8 +34,8 @@ export function StatusGlyph({ status, label, showLabel = true, className = '' }:
           <svg viewBox="0 0 12 12" className="h-3.5 w-3.5" aria-hidden>
             <polygon
               points="6,1 11,6 6,11 1,6"
-              fill="#FFC400"
-              stroke="#0A0A0A"
+              fill="var(--alert)"
+              stroke="var(--bg)"
               strokeWidth="0.75"
             />
           </svg>

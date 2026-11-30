@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { Button, Card, Chip, DataTable, Skeleton } from '@/components/ui';
 import { EventsFeed } from '@/features/overview/EventsFeed';
+import { ChainQueryPanel } from '@/features/ledger/ChainQueryPanel';
 import { VerifyModal } from '@/features/ledger/VerifyModal';
 import { useDashboard } from '@/data/hooks';
 import { formatLpm } from '@/lib/format';
@@ -23,6 +24,7 @@ export function LedgerPage() {
           Verify on-chain
         </Button>
       </div>
+      <ChainQueryPanel />
       <EventsFeed events={data.events} showLedgerLink={false} />
       <Card className="space-y-3">
         <h2 className="label-caps">Telemetry snapshots</h2>

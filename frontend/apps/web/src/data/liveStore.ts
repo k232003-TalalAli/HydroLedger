@@ -33,6 +33,11 @@ interface LiveState {
   pollInFlight: boolean;
   /** Set after MQTT OPEN until chain shows valve open (hint only; status is chain). */
   mqttOpenPending: boolean;
+  /**
+   * Set after Isolate / CLOSE_VALVE until chain shows closed.
+   * Keeps Isolate hidden and chart at 0 even when the breach TX is still pending (e.g. 0 peers).
+   */
+  mqttClosePending: boolean;
   unsubBridge: (() => void) | null;
 }
 
@@ -71,8 +76,16 @@ const state: LiveState = {
   sampleTimer: null,
   pollInFlight: false,
   mqttOpenPending: false,
+  mqttClosePending: false,
   unsubBridge: null,
 };
+
+function applyLocalClosed(local: SectorStateView): void {
+  local.isValveClosed = true;
+  local.upstreamFlowLpm = 0;
+  local.downstreamFlowLpm = 0;
+  local.deltaQLpm = 0;
+}
 
 function pushChartSample(upstream: number, downstream: number, sectorId: SectorId): void {
   state.flowSeries.push({
@@ -117,14 +130,23 @@ function mergeChain(): void {
     // Chain is authoritative for valve/quota/volume; MQTT can override live flows if fresher
     local.dailyVolumeUsedL = cs.dailyVolumeUsedL;
     local.dailyQuotaLimitL = cs.dailyQuotaLimitL;
-    local.isValveClosed = cs.isValveClosed;
     local.closeCause = cs.closeCause;
     local.lastUpdated = cs.lastUpdated;
-    if (local.id === localSectorId() && state.mqttOpenPending && !cs.isValveClosed) {
+
+    const isLocal = local.id === localSectorId();
+    if (isLocal && state.mqttOpenPending && !cs.isValveClosed) {
       state.mqttOpenPending = false;
     }
-    // Closed valve → no waterfall (display 0 even if MQTT/sim still chatters)
-    if (local.isValveClosed) {
+    // Chain caught up after Isolate — drop the optimistic close flag.
+    if (isLocal && state.mqttClosePending && cs.isValveClosed) {
+      state.mqttClosePending = false;
+    }
+
+    // Closed on-chain, or Isolate pending while breach TX not mined yet.
+    const treatClosed = cs.isValveClosed || (isLocal && state.mqttClosePending);
+    local.isValveClosed = treatClosed;
+
+    if (treatClosed) {
       local.upstreamFlowLpm = 0;
       local.downstreamFlowLpm = 0;
       local.deltaQLpm = 0;
@@ -200,12 +222,20 @@ export function startLiveStore(): () => void {
       }
       if (msg.type === 'mqtt' && msg.topic === MQTT_TOPIC_ACTUATION_VALVE) {
         const p = msg.payload as { command?: string };
-        // Valve open/closed UI state comes from chain only. MQTT OPEN is a request hint.
         if (p.command === 'OPEN_VALVE') {
           state.mqttOpenPending = true;
+          state.mqttClosePending = false;
           emit();
         } else if (p.command === 'CLOSE_VALVE') {
           state.mqttOpenPending = false;
+          state.mqttClosePending = true;
+          const local = state.sectors.find((x) => x.id === localSectorId());
+          if (local) {
+            applyLocalClosed(local);
+            state.chartUpstream = 0;
+            state.chartDownstream = 0;
+            pushChartSample(0, 0, local.id);
+          }
           emit();
         }
       }
@@ -258,14 +288,23 @@ export function liveOpenValve(sectorId: SectorId): void {
   if (sectorId !== localSectorId()) return;
   state.selectedSectorId = sectorId;
   state.mqttOpenPending = true;
+  state.mqttClosePending = false;
   emit();
 }
 
-/** Mark that a CLOSE request was sent; chain updates remain authoritative. */
+/** Mark Isolate/CLOSE: hide Isolate + zero chart immediately; chain confirms later. */
 export function liveCloseValve(sectorId: SectorId): void {
   if (sectorId !== localSectorId()) return;
   state.selectedSectorId = sectorId;
   state.mqttOpenPending = false;
+  state.mqttClosePending = true;
+  const local = state.sectors.find((x) => x.id === sectorId);
+  if (local) {
+    applyLocalClosed(local);
+    state.chartUpstream = 0;
+    state.chartDownstream = 0;
+    pushChartSample(0, 0, local.id);
+  }
   emit();
 }
 

@@ -22,6 +22,7 @@ hydro-contracts/
   scripts/make-wallets.js             scripts/deploy.js
   scripts/admin/common.js             shared loader and ABIs for the admin scripts
   scripts/admin/read-sector.js        scripts/admin/read-history.js      scripts/admin/check-rollover.js   (read only)
+  scripts/admin/chain-query.js        block / alert / date / range / type queries as JSON           (read only)
   scripts/admin/set-quota.js          scripts/admin/reset-sector.js      scripts/admin/advance-day.js
   scripts/admin/add-reporter.js       scripts/admin/set-min-interval.js                                    (owner only)
   deployments/besu.json               (written by deploy.js, holds no secrets)
@@ -129,6 +130,7 @@ node scripts/admin/set-min-interval.js 100                     # minimum seconds
 node scripts/admin/read-sector.js Sector_B                     # current state and raw events
 node scripts/admin/read-history.js Sector_B                    # the same story in plain English
 node scripts/admin/check-rollover.js Sector_B 0xReporterAddress # why is this reporter refused?
+node scripts/admin/chain-query.js -block 270                   # one block as JSON (more queries in section 4.1)
 ```
 
 - `advance-day.js` calls `advanceDay()` (owner only, adds one day to `currentDay()` through `manualDayShift`) and then `rolloverQuotaDay` for each sector (all sectors in `deployments/besu.json` unless you name some): volume resets and a **quota** closure reopens at once; a **leak** closure stays closed. The aggregators see the new day on their next poll, find the sector's stored day already current, and send nothing. If a rollover fails, the script keeps going and exits with an error at the end.
@@ -139,6 +141,7 @@ node scripts/admin/check-rollover.js Sector_B 0xReporterAddress # why is this re
 - `read-sector.js` prints the valve state and close cause, the quota, the sector's stored quota day against the chain day (with the day length and manual shift), the last report stored in the registry (written only when a breach is reported, so it is not a live reading), the latest telemetry snapshot with the total count, and every `SectorAlert`, `SectorReset`, `DailyRollover` and `SnapshotRecorded` event of that sector from block 0.
 - `read-history.js` walks every block from 0 and prints a plain-English history: a "Right now" header, then one group per telemetry snapshot with the blocks written after it (sector creation, alerts, resets, rollovers, quota changes, reporter changes, and the reporter's readings). Runs of reports sent while the valve was already closed are folded into one line. It scans the whole chain, so it takes longer as the chain grows. Times are shown in the local time zone.
 - `check-rollover.js` takes the sector and a reporter address (the aggregator logs it as `[CHAIN] Reporter 0x...`). It prints whether the sector exists, which sector that reporter is bound to, the owner, the stored quota day against the chain day, the latest block time against the laptop clock, and the result of simulating `rolloverQuotaDay` as that reporter, including the revert name (`RolloverNotDue`, `ReporterSectorMismatch`, ...).
+- `chain-query.js` looks things up by block, day, time range, alert or block type and prints JSON (for example an alert's blocks from its snapshot to the valve reopening, or how long an alert took to be resolved). It has its own section, **4.1**, with every command and the output format.
 
 **Reading from laptop B or C.** The read-only scripts need only `ethers` and `dotenv`. Copy `hydro-contracts` there, run `npm install --omit=dev` (this keeps Hardhat out), and create a `.env` that contains just `RPC_URL=http://127.0.0.1:8545` (no keys; with no owner key, `owner-reset.js` cannot start on that laptop either). Then either copy `deployments/besu.json` from laptop A or put `CONTRACT_ADDRESS` and `TELEMETRY_CONTRACT_ADDRESS` in `.env`. On laptop A use `8545` (node1) or `8546` (node2).
 
@@ -149,6 +152,129 @@ npx hardhat console --network besu
 > const reg = await ethers.getContractAt("WaterQuotaRegistry", "<registry address from deployments/besu.json>")
 > await (await reg.setLeakThreshold(700)).wait()      // 7.00 L/min, scaled x100
 ```
+
+---
+
+## 4.1 Chain query tool (`chain-query.js`)
+
+`scripts/admin/chain-query.js` answers questions about what is on the chain, block by block. It is **read only**: it needs no owner key and changes nothing. It prints JSON on stdout (progress and the node it used go to stderr, so `> result.json` stays clean).
+
+**Dashboard.** The Ledger page (`/ledger`) runs the same six queries through the relay: `GET/POST http://127.0.0.1:4000/chain-query` with the same flag names (`block`, `date`, `alert`, `time`, `range`, `type`, `sector`, …). Start the relay (`cd relay; npm start`) alongside the web app.
+
+### Setup
+
+Nothing new to install. It uses the `ethers` and `dotenv` that the other admin scripts already use, `RPC_URL` from `.env`, and the addresses in `deployments/besu.json` (or `CONTRACT_ADDRESS` and `TELEMETRY_CONTRACT_ADDRESS`). Run it from `hydro-contracts`. It works on laptop B and C too, with the same minimal setup as the other read-only scripts (see "Reading from laptop B or C" above). Make sure your node is in sync first (`node chain.js status` in `blockchain\chain-client`), otherwise recent blocks are missing from the answers.
+
+```powershell
+cd hydro-contracts
+node scripts/admin/chain-query.js -help
+```
+
+### The six queries
+
+|#|What you want|Command|
+|:--|:--|:--|
+|1|Everything in one block|`node scripts/admin/chain-query.js -block 270`|
+|2|All blocks of one day for a sector|`node scripts/admin/chain-query.js -date "27 Nov 2026" -sector A`|
+|3|An alert and everything around it|`node scripts/admin/chain-query.js -alert 159`|
+|4|All blocks of a sector in a time range|`node scripts/admin/chain-query.js -range "23 Nov 2026 22:16:52, 24 Nov 2026 20:41:31" -sector A`|
+|5|How long an alert took to be resolved|`node scripts/admin/chain-query.js -alert 159 -time`|
+|6|Block numbers of one type|`node scripts/admin/chain-query.js -type alert` (also `-type normal`, `-type rollover`, ...)|
+
+Options that apply to several queries:
+
+|Option|Meaning|
+|:--|:--|
+|`-sector A`|Limit to one sector. `A`, `Sector_A` and `sector a` all mean `Sector_A`. Optional for `-date`, `-range` and `-type` (without it you get every sector). Only needed for `-alert` when one block holds alerts of two sectors|
+|`-utc`|Read the dates you type as UTC. Without it they are read in this computer's time zone|
+|`-verbose`|With `-type`: also print the full record of every matching block, not just the numbers|
+|`-from "<time>" -to "<time>"`|Another way to write `-range`|
+|`-help`|Print the short usage text|
+
+**Dates.** Accepted forms: `"23 Nov 2026 22:16:52"`, `"2026-11-23 22:16:52"`, `"2026-11-23"`, or one with an explicit zone such as `"2026-11-27T13:46:44Z"`. A date without a zone is local time (or UTC with `-utc`). The output times (`detectedAt`) are always UTC. `-date` covers the whole local calendar day, from 00:00:00 to 23:59:59. `-range` includes both ends.
+
+**PowerShell quoting.** Always put dates in quotes. Unquoted commas and parentheses are PowerShell syntax and will break the command. Quoted form: `-range "23 Nov 2026 22:16:52, 24 Nov 2026 20:41:31"`.
+
+### What each query returns
+
+**1. `-block 270`.** One object per event in the block. A block with a single event prints an object; a block with several (for example two sectors writing in the same block) prints an array; a block with no HydroLedger events prints `{ blockNumber, detectedAt, events: [], note }`. An alert looks like this:
+
+```json
+{
+  "id": "0xe077345223034916c31f836e08a380019d331cdc46170fa655afed7e2d56f630-0",
+  "reason": "ANOMALY_DETECTED",
+  "severity": "critical",
+  "title": "ANOMALY_DETECTED · Sector_A",
+  "sectorId": "Sector_A",
+  "detectedAt": "2026-11-27T13:46:44.000Z",
+  "status": "active",
+  "txHash": "0xe077345223034916c31f836e08a380019d331cdc46170fa655afed7e2d56f630",
+  "blockNumber": 270
+}
+```
+
+`id` is `txHash-logIndex`. `status` is `active` until a later valve reopening of that sector exists on the chain, then `resolved`. Blocks that are not alerts have the same fields (`status` is `recorded`, `severity` is `info`) plus a `details` object with the numbers (flows in L/min, volume in litres):
+
+```json
+{
+  "id": "0x...-0",
+  "reason": "SNAPSHOT_RECORDED",
+  "severity": "info",
+  "title": "SNAPSHOT_RECORDED · Sector_A",
+  "sectorId": "Sector_A",
+  "detectedAt": "2026-11-27T13:42:44.000Z",
+  "status": "recorded",
+  "txHash": "0x...",
+  "blockNumber": 268,
+  "details": { "upstreamLpm": 20, "downstreamLpm": 20, "deltaQLpm": 0, "dailyVolumeUsedL": 12.34 }
+}
+```
+
+**2. and 4. `-date` / `-range`.** `{ query, sector, from, to, blockRange, count, blocks: [ ...records ] }`. `blocks` holds one record (the format above) per event of that sector, in chain order. Blocks that belong to other sectors are left out.
+
+**3. `-alert 159`.** `{ alertBlock, sectorId, status, fromBlock, toBlock, count, blocks: [ ... ] }`. The list starts at the sector's last snapshot at or before the alert and ends at the first **normal** block (snapshot or reading) after the valve was reopened. So for the sequence snapshot 157, reading 158, alert 159, ..., valve reopened 169, reading 170 it returns 157 to 170, **without** the blocks that belong to other sectors in between. If the alert has not been resolved yet, the list runs up to the latest block of that sector and `status` is `active`. If the sector has no snapshot before the alert, the list starts at the sector's first block. Block 159 must contain an alert; otherwise the tool says so and suggests `-block 159`.
+
+**5. `-alert 159 -time`.** The time between the alert block and the next valve reopening of the same sector, using the block timestamps:
+
+```json
+{
+  "alertBlock": 159,
+  "sectorId": "Sector_A",
+  "reason": "ANOMALY_DETECTED",
+  "alertedAt": "2026-11-27T13:43:00.000Z",
+  "status": "resolved",
+  "resolvedAt": "2026-11-27T13:44:20.000Z",
+  "resolvedBy": { "reason": "SECTOR_RESET", "blockNumber": 169, "txHash": "0x..." },
+  "timeToResolveSeconds": 80,
+  "timeToResolve": "1m 20s"
+}
+```
+
+A valve reopening is either the owner's `resetSector` (`SECTOR_RESET`) or a `DailyRollover` with `valveReopened = true` (`DAILY_ROLLOVER`, which only ever clears a quota closure). If nothing has reopened the valve yet, `status` is `active`, `resolvedAt` is `null` and `openFor` says how long it has been open (measured against this laptop's clock).
+
+**6. `-type <type>`.** `{ type, sector, count, blockNumbers: [ ... ] }`, with `blocks` added by `-verbose`.
+
+|Type|Matches|
+|:--|:--|
+|`alert`|any `SectorAlert` (leak or quota). `anomaly` is only `ANOMALY_DETECTED`, `quota` only `QUOTA_EXCEEDED`|
+|`normal`|routine data: every `snapshot` plus every `reading`|
+|`snapshot`|the 4-minute telemetry snapshot (`SnapshotRecorded`)|
+|`reading`|a report from the aggregator that raised no alert (the valve was already closed on-chain, so the contract stored it and stayed quiet)|
+|`rollover`|`DailyRollover`, with or without a valve reopening|
+|`reset`|the owner's `SectorReset`|
+|`reopen`|any valve reopening: a `reset`, or a `rollover` that reopened the valve|
+|`admin`|sector, reporter, quota, threshold, day-offset, day-advance and ownership changes|
+
+A block that holds events of several types shows up under each of them.
+
+### Good to know
+
+- **How it reads.** It loads every event of both contracts from block 0 (in windows of 2000 blocks, because Besu limits `eth_getLogs`). Events carry the sector, so most queries need no block scanning. The `reading` type has no event of its own, so `-type normal`, `-type reading`, `-block`, `-alert`, `-date` and `-range` also read the transactions of the blocks they cover. `-type normal` and `-type reading` scan the whole chain and get slower as it grows. `-date` and `-range` find their blocks by time first and scan only those.
+- **Timing of `-time`.** The aggregator closes the valve first and writes to the chain afterwards, and block times have a 2-second period, so the real physical closure is slightly earlier than the alert block's time.
+- **`severity`.** `ANOMALY_DETECTED` is `critical`, `QUOTA_EXCEEDED` is `warning`, everything else `info`. Change the `SEVERITY` table at the top of the script to match the dashboard.
+- **Several alerts in one block** (two sectors): add `-sector` to `-alert`.
+- **Errors you may see.** `Block N does not exist yet` (your node has not caught up), `Block N contains no alert` (use `-block N` to see what it holds), `Cannot read the date ...` (check the format and the quotes), `Missing ...besu.json` (same fix as the other read-only scripts).
+- You can use it from code: `require("./scripts/admin/chain-query")` exports `createContext` and `run`.
 
 ---
 
@@ -186,7 +312,7 @@ All flows and volumes are scaled **x100** (`500` = 5.00 L/min, `500000` = 5000 L
 - `test/registry.test.js` (26): ownership and owner-only functions, reporter binding (several per sector, wrong sector, removal), `deltaQ` recomputed and the passed `deltaQ` and quota ignored, leak and quota closures (a ΔQ equal to the threshold does not close, leak precedence, a single alert per closure, a later update keeps the original cause and never reopens), `resetSector`, rollover (same-day revert, quota closure reopens, leak closure stays), argument validation, ownership transfer, the day clock (`dayLengthSeconds`, zero day length rejected, `advanceDay`, `dayOffsetSeconds`), and a check that the bytecode contains no PUSH0.
 - `test/telemetry.test.js` (5): recording a snapshot, `TooSoon`, the 50000 cap with a large volume accepted, a reporter of another sector rejected, and `setMinInterval` owner-only.
 
-If you change a contract, update the human-readable ABIs that copy its functions: `middleware/aggregator.js`, `middleware/owner-reset.js`, `middleware/diagnose-snapshot.js`, `scripts/admin/common.js`, the inline ABIs in `scripts/admin/read-history.js`, `check-rollover.js` and `add-reporter.js`, and `frontend/apps/web/src/lib/abis.ts`. Then redeploy and refresh the addresses everywhere.
+If you change a contract, update the human-readable ABIs that copy its functions: `middleware/aggregator.js`, `middleware/owner-reset.js`, `middleware/diagnose-snapshot.js`, `scripts/admin/common.js`, the inline ABIs in `scripts/admin/read-history.js`, `chain-query.js`, `check-rollover.js` and `add-reporter.js`, and `frontend/apps/web/src/lib/abis.ts`. Then redeploy and refresh the addresses everywhere.
 
 ---
 

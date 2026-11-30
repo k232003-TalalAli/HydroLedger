@@ -21,7 +21,7 @@ export function ValvesPage() {
     <div className="space-y-4">
       <h1 className="font-sans text-sm font-medium uppercase tracking-label">Valves</h1>
       {data.awaitingOwnerReset ? (
-        <p className="text-sm text-accent" role="status">
+        <p className="text-sm text-alert" role="status">
           Awaiting on-chain owner reset for <span className="font-mono">{localId}</span>.
         </p>
       ) : null}
@@ -36,19 +36,24 @@ export function ValvesPage() {
               ? formatRelativeTime(s.lastUpdated)
               : null;
           const meta = [cause, when].filter(Boolean).join(' · ');
+          const closed = s.isValveClosed;
+          const awaiting = closed && (data.awaitingOwnerReset || s.closeCause !== 0);
 
           return (
-            <Card key={s.id} className="space-y-3">
+            <Card key={s.id} className={`space-y-3 ${closed ? 'opacity-90' : ''}`}>
               <div className="flex items-center justify-between">
-                <p className="font-mono text-lg">{s.id}</p>
-                <Chip accent={s.isValveClosed}>{s.isValveClosed ? 'CLOSED' : 'OPEN'}</Chip>
+                <div className="flex items-center gap-3">
+                  <ValveGlyph closed={closed} breath={awaiting && isLocal} />
+                  <p className="font-mono text-lg">{s.id}</p>
+                </div>
+                <Chip accent={closed}>{closed ? 'CLOSED' : 'OPEN'}</Chip>
               </div>
               {meta ? <p className="text-xs text-text-2">{meta}</p> : null}
               {canActuate && isLocal ? (
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={!s.isValveClosed}
+                  disabled={!closed}
                   onClick={() => setPending(s.id)}
                 >
                   Open
@@ -86,5 +91,39 @@ export function ValvesPage() {
         </p>
       </Modal>
     </div>
+  );
+}
+
+function ValveGlyph({ closed, breath }: { closed: boolean; breath: boolean }) {
+  return (
+    <span className="relative inline-flex h-9 w-9 items-center justify-center" aria-hidden>
+      {breath ? (
+        <span className="valve-breath absolute inset-0 rounded-full border border-alert" />
+      ) : null}
+      <svg
+        viewBox="0 0 24 24"
+        className={`h-7 w-7 ${closed ? 'valve-closed text-alert' : 'valve-open text-accent'}`}
+      >
+        <rect
+          x="4"
+          y="4"
+          width="16"
+          height="16"
+          rx="2"
+          fill="var(--surface)"
+          stroke="currentColor"
+          strokeWidth="2"
+        />
+        <line
+          x1="7"
+          y1="12"
+          x2="17"
+          y2="12"
+          stroke="currentColor"
+          strokeWidth="2"
+          className={closed ? undefined : undefined}
+        />
+      </svg>
+    </span>
   );
 }

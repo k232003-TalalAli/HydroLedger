@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Outlet } from 'react-router-dom';
+import { PageFade } from './PageFade';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 
@@ -20,7 +21,9 @@ export function AppShell() {
       <div className="flex min-h-0 flex-1">
         <Sidebar collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)} />
         <main className="min-w-0 flex-1 overflow-auto p-4 md:p-6">
-          <Outlet />
+          <PageFade>
+            <Outlet />
+          </PageFade>
         </main>
       </div>
     </div>

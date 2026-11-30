@@ -20,8 +20,8 @@ export function Card({
       className={[
         'rounded-card border border-border bg-surface',
         padded ? 'p-4' : '',
-        hazard ? 'border-2 border-accent hazard-edge' : '',
-        critical ? 'animate-pulse-critical border-accent' : '',
+        hazard ? 'border-2 border-alert hazard-edge' : '',
+        critical ? 'animate-pulse-critical border-alert' : '',
         className,
       ]
         .filter(Boolean)

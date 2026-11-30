@@ -11,6 +11,8 @@ export default {
         'text-2': 'var(--text-2)',
         accent: 'var(--accent)',
         'accent-ink': 'var(--accent-ink)',
+        alert: 'var(--alert)',
+        'alert-ink': 'var(--alert-ink)',
       },
       fontFamily: {
         sans: ['"Instrument Sans"', 'system-ui', 'sans-serif'],
@@ -34,8 +36,8 @@ export default {
           '100%': { backgroundPosition: '200% 0' },
         },
         'pulse-critical': {
-          '0%, 100%': { boxShadow: '0 0 0 0 rgba(255, 196, 0, 0.55)' },
-          '50%': { boxShadow: '0 0 0 4px rgba(255, 196, 0, 0)' },
+          '0%, 100%': { boxShadow: '0 0 0 0 color-mix(in srgb, var(--alert) 55%, transparent)' },
+          '50%': { boxShadow: '0 0 0 4px color-mix(in srgb, var(--alert) 0%, transparent)' },
         },
         'value-flash': {
           '0%': { color: 'var(--accent)' },

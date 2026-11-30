@@ -10,7 +10,7 @@ interface AlertsPanelProps {
   role: Role;
   variant: AlertsPanelVariant;
   localSectorId: SectorId;
-  /** True when local sector valve is closed on-chain. */
+  /** True when local sector valve is closed (on-chain or Isolate pending). */
   localValveClosed: boolean;
   onAcknowledge?: (alertId: string) => void;
   onIsolate?: (sectorId: SectorId) => void;
@@ -55,7 +55,7 @@ export function AlertsPanel({
                 className={[
                   'rounded-card border border-border bg-bg p-3',
                   a.severity === 'critical' && a.status === 'active' && variant === 'overview'
-                    ? 'animate-pulse-critical border-accent'
+                    ? 'animate-pulse-critical border-alert'
                     : '',
                 ].join(' ')}
               >

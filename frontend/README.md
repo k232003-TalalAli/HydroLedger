@@ -16,7 +16,7 @@ Edit `.env` for your laptop:
 
 - `VITE_LOCAL_SECTOR_ID` — `Sector_A`, `Sector_B`, or `Sector_C`
 - `VITE_RPC_URL` / contract addresses — match your local Besu deploy
-- `VITE_RELAY_URL=http://127.0.0.1:4000` — wallet auth relay
+- `VITE_RELAY_URL=http://127.0.0.1:4000` — wallet auth relay **and** Ledger chain-query API
 
 Then:
 close and re open terminal
@@ -30,6 +30,7 @@ Open http://localhost:5173
 
 - Bridge: `ws://127.0.0.1:8787` ↔ MQTT `1883`
 - Web reads Besu via ethers (private chain)
+- Ledger **Chain query** panel needs the relay running (`cd ../relay; npm start`) — same queries as `hydro-contracts` `chain-query.js`
 
 ## Wallet auth + admin (Laptop A / B / C)
 

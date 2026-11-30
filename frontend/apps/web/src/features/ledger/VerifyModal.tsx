@@ -13,22 +13,27 @@ function VerifyModalInner({ open, onClose, defaultSectorId = 'Sector_B' }: Verif
   const [sectorId, setSectorId] = useState<SectorId>(defaultSectorId);
   const [result, setResult] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [ok, setOk] = useState<boolean | null>(null);
 
   useEffect(() => {
     if (open) {
       setSectorId(defaultSectorId);
       setResult(null);
+      setOk(null);
     }
   }, [open, defaultSectorId]);
 
   const run = async () => {
     setBusy(true);
     setResult(null);
+    setOk(null);
     try {
       const v = await verifySectorOnChain(sectorId);
       setResult(v.message);
+      setOk(v.ok);
     } catch (e) {
       setResult(`◆ ${e instanceof Error ? e.message : String(e)}`);
+      setOk(false);
     } finally {
       setBusy(false);
     }
@@ -68,11 +73,27 @@ function VerifyModalInner({ open, onClose, defaultSectorId = 'Sector_B' }: Verif
             ))}
           </select>
         </label>
-        {result ? (
-          <div className="rounded-card border border-border p-3 font-mono text-sm" role="status">
-            {result}
-          </div>
-        ) : null}
+
+        <div className="relative overflow-hidden rounded-card border border-border p-3 font-mono text-sm min-h-[4.5rem]">
+          {busy ? <div className="verify-scan" aria-hidden /> : null}
+          {result ? (
+            <div className="flex items-start gap-2" role="status">
+              <span
+                className={`mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-btn border text-xs ${
+                  ok
+                    ? 'border-accent text-accent'
+                    : 'border-alert text-alert'
+                }`}
+                aria-hidden
+              >
+                {ok ? '✓' : '!'}
+              </span>
+              <p>{result}</p>
+            </div>
+          ) : (
+            <p className="text-text-2">{busy ? 'Scanning chain…' : 'Run verify to compare UI vs registry.'}</p>
+          )}
+        </div>
       </div>
     </Modal>
   );

@@ -5,10 +5,8 @@ import { useDashboard, useDashboardActions } from '@/data/hooks';
 import { useSessionStore } from '@/store/session';
 import { localSectorId } from '@/lib/localSector';
 import { AlertsPanel } from './AlertsPanel';
-import { EventsFeed } from './EventsFeed';
 import { KpiStrip } from './KpiStrip';
 import { LiveFlowChart } from './LiveFlowChart';
-import { QuotaBars } from './QuotaBars';
 import { TopologyMap } from './TopologyMap';
 
 export function OverviewPage() {
@@ -39,6 +37,7 @@ export function OverviewPage() {
             <Skeleton key={i} className="h-24" />
           ))}
         </div>
+        <Skeleton className="h-64" />
       </div>
     );
   }
@@ -62,27 +61,21 @@ export function OverviewPage() {
         onSelect={(id) => selectSector(id)}
       />
 
-      <div className="grid gap-4 xl:grid-cols-2">
-        <AlertsPanel
-          variant="overview"
-          alerts={unackedActive}
-          role={role}
-          localSectorId={localId}
-          localValveClosed={localValveClosed}
-          onAcknowledge={canAck ? acknowledgeAlert : undefined}
-        />
-        <LiveFlowChart
-          series={data.flowSeries.filter((s) => !s.sectorId || s.sectorId === localId)}
-          leakThreshold={data.kpis.leakThresholdLpm}
-          title={`Live flow · ${localId}`}
-          showThreshold={false}
-        />
-      </div>
+      <LiveFlowChart
+        series={data.flowSeries.filter((s) => !s.sectorId || s.sectorId === localId)}
+        leakThreshold={data.kpis.leakThresholdLpm}
+        title={`Live flow · ${localId}`}
+        showThreshold={false}
+      />
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <QuotaBars sectors={data.sectors} />
-        <EventsFeed events={data.events} />
-      </div>
+      <AlertsPanel
+        variant="overview"
+        alerts={unackedActive}
+        role={role}
+        localSectorId={localId}
+        localValveClosed={localValveClosed}
+        onAcknowledge={canAck ? acknowledgeAlert : undefined}
+      />
     </div>
   );
 }

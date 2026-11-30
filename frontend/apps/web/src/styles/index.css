@@ -47,6 +47,15 @@
   .hazard-bg {
     background-image: var(--hazard);
   }
+
+  /* Control-room schematic: faint technical grid */
+  .blueprint-grid {
+    background-color: var(--surface);
+    background-image:
+      linear-gradient(color-mix(in srgb, var(--border) 55%, transparent) 1px, transparent 1px),
+      linear-gradient(90deg, color-mix(in srgb, var(--border) 55%, transparent) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
 }
 
 @layer components {
@@ -60,9 +69,141 @@
     }
   }
 
+  .leak-ripple {
+    animation: leak-ripple 1.4s ease-out infinite;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+
+  @keyframes leak-ripple {
+    0% {
+      transform: scale(0.6);
+      opacity: 0.75;
+    }
+    100% {
+      transform: scale(2.8);
+      opacity: 0;
+    }
+  }
+
+  .valve-open {
+    transition: transform 280ms ease;
+    transform-box: fill-box;
+    transform-origin: center;
+    transform: rotate(0deg);
+  }
+
+  .valve-closed {
+    transition: transform 280ms ease;
+    transform-box: fill-box;
+    transform-origin: center;
+    transform: rotate(90deg);
+  }
+
+  .valve-breath {
+    animation: valve-breath 2.4s ease-in-out infinite;
+  }
+
+  @keyframes valve-breath {
+    0%,
+    100% {
+      opacity: 0.35;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.95;
+      transform: scale(1.18);
+    }
+  }
+
+  .event-row-in {
+    animation: event-row-in 450ms ease-out;
+  }
+
+  @keyframes event-row-in {
+    from {
+      opacity: 0;
+      transform: translateY(-6px);
+      background-color: color-mix(in srgb, var(--accent) 22%, transparent);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+      background-color: transparent;
+    }
+  }
+
+  .block-tick {
+    animation: block-tick 400ms ease-out;
+    color: var(--accent);
+  }
+
+  @keyframes block-tick {
+    0% {
+      transform: scale(1);
+      opacity: 1;
+    }
+    40% {
+      transform: scale(1.15);
+      color: var(--accent);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+
+  .verify-scan {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      180deg,
+      transparent 0%,
+      color-mix(in srgb, var(--accent) 35%, transparent) 50%,
+      transparent 100%
+    );
+    background-size: 100% 40%;
+    animation: verify-scan 900ms linear infinite;
+    pointer-events: none;
+  }
+
+  @keyframes verify-scan {
+    from {
+      background-position: 0 -40%;
+    }
+    to {
+      background-position: 0 140%;
+    }
+  }
+
+  .page-enter {
+    animation: page-enter 180ms ease-out;
+  }
+
+  @keyframes page-enter {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
-    .flow-dash {
+    .flow-dash,
+    .leak-ripple,
+    .valve-breath,
+    .event-row-in,
+    .block-tick,
+    .verify-scan,
+    .page-enter {
       animation: none;
+    }
+
+    .valve-open,
+    .valve-closed {
+      transition: none;
     }
   }
 

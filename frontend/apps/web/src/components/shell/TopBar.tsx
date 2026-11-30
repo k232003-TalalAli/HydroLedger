@@ -6,6 +6,7 @@ import { truncateHash } from '@/lib/format';
 import { useSessionStore } from '@/store/session';
 import { Logo } from './Logo';
 import { ScenarioSwitcher } from './ScenarioSwitcher';
+import { ThemePreviewSwitcher } from './ThemePreviewSwitcher';
 
 export function TopBar() {
   const navigate = useNavigate();
@@ -44,6 +45,7 @@ export function TopBar() {
       <Logo />
 
       <div className="ml-auto flex items-center gap-2">
+        <ThemePreviewSwitcher />
         <ScenarioSwitcher />
 
         <button

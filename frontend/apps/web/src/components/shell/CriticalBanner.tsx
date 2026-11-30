@@ -15,7 +15,12 @@ export function CriticalBanner({
 
   return (
     <div
-      className="flex flex-wrap items-center gap-3 border-b border-accent bg-accent px-4 py-2 text-accent-ink"
+      className="flex flex-wrap items-center gap-3 border-b px-4 py-2"
+      style={{
+        backgroundColor: 'var(--alert)',
+        color: 'var(--alert-ink)',
+        borderColor: 'var(--alert)',
+      }}
       role="alert"
       aria-live="assertive"
     >
@@ -29,7 +34,7 @@ export function CriticalBanner({
         <button
           type="button"
           onClick={onAction}
-          className="inline-flex h-8 items-center rounded-btn border border-accent-ink bg-accent-ink px-3 font-sans text-xs font-medium text-accent hover:bg-black"
+          className="inline-flex h-8 items-center rounded-btn border border-alert-ink bg-alert-ink px-3 font-sans text-xs font-medium text-alert hover:opacity-90"
         >
           {actionLabel}
         </button>

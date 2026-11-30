@@ -1,4 +1,6 @@
 const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
 const express = require("express");
 const cors = require("cors");
 const rateLimit = require("express-rate-limit");
@@ -7,6 +9,7 @@ const mqtt = require("mqtt");
 const { ethers } = require("ethers");
 const { SiweMessage } = require("siwe");
 const { resolveLocalSecret } = require("../../scripts/localSecrets");
+const { createContext, run: runChainQuery } = require("../../hydro-contracts/scripts/admin/chain-query");
 require("dotenv").config();
 
 const REGISTRY_ABI = [
@@ -261,6 +264,122 @@ app.post("/valve", valveLimiter, authMiddleware, (req, res) => {
     res.json({ ok: true, nonce });
   });
 });
+
+// ---------------------------------------------------------------------------
+// Read-only chain-query (Ledger UI). Public — same trust as browser Besu reads.
+// ---------------------------------------------------------------------------
+const deploymentFile = path.join(__dirname, "..", "..", "hydro-contracts", "deployments", "besu.json");
+let cachedDeployment = null;
+function loadDeployment() {
+  if (cachedDeployment) return cachedDeployment;
+  if (!fs.existsSync(deploymentFile)) {
+    throw new Error(`Missing ${deploymentFile}. Deploy contracts first or copy besu.json.`);
+  }
+  cachedDeployment = JSON.parse(fs.readFileSync(deploymentFile, "utf8"));
+  return cachedDeployment;
+}
+
+const CTX_TTL_MS = 20_000;
+let queryCtx = null;
+let queryCtxBlock = -1;
+let queryCtxAt = 0;
+let queryCtxBusy = null;
+
+async function getQueryContext() {
+  const latest = await provider.getBlockNumber();
+  const fresh = queryCtx && queryCtxBlock === latest && Date.now() - queryCtxAt < CTX_TTL_MS;
+  if (fresh) return queryCtx;
+  if (queryCtxBusy) return queryCtxBusy;
+
+  queryCtxBusy = (async () => {
+    const deployment = loadDeployment();
+    const ctx = await createContext({ provider, deployment });
+    queryCtx = ctx;
+    queryCtxBlock = ctx.latest;
+    queryCtxAt = Date.now();
+    return ctx;
+  })().finally(() => {
+    queryCtxBusy = null;
+  });
+  return queryCtxBusy;
+}
+
+/** Map Express query/body into the same arg shape chain-query `run` expects. */
+function chainQueryArgsFrom(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const args = {};
+  const str = (k) => {
+    const v = src[k];
+    if (v === undefined || v === null || v === "") return;
+    args[k] = String(v);
+  };
+  const flag = (k) => {
+    const v = src[k];
+    if (v === undefined || v === null || v === "" || v === false || v === "0" || v === "false") return;
+    args[k] = true;
+  };
+  str("block");
+  str("date");
+  str("alert");
+  str("range");
+  str("from");
+  str("to");
+  str("type");
+  str("sector");
+  str("s");
+  flag("time");
+  flag("resolve");
+  flag("utc");
+  flag("verbose");
+  return args;
+}
+
+function hasQueryMode(args) {
+  return (
+    args.block !== undefined ||
+    args.date !== undefined ||
+    args.alert !== undefined ||
+    args.range !== undefined ||
+    args.type !== undefined ||
+    (args.from !== undefined && args.to !== undefined)
+  );
+}
+
+const chainQueryLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+async function handleChainQuery(req, res) {
+  try {
+    const merged = { ...(req.query || {}), ...(req.body || {}) };
+    const args = chainQueryArgsFrom(merged);
+    if (!hasQueryMode(args)) {
+      res.status(400).json({
+        ok: false,
+        error:
+          "Provide one of: block, date, alert, range (or from+to), type. Optional: sector, time, utc, verbose.",
+      });
+      return;
+    }
+    const ctx = await getQueryContext();
+    const result = await runChainQuery(ctx, args);
+    res.json({ ok: true, result });
+  } catch (err) {
+    const message = err?.shortMessage || err?.message || String(err);
+    console.error("[relay] /chain-query failed:", message);
+    const clientErr =
+      /needs a|Cannot read|does not exist|contains no alert|Unknown type|starts after|Missing /i.test(
+        message,
+      );
+    res.status(clientErr ? 400 : 502).json({ ok: false, error: message });
+  }
+}
+
+app.get("/chain-query", chainQueryLimiter, handleChainQuery);
+app.post("/chain-query", chainQueryLimiter, handleChainQuery);
 
 app.listen(port, () => {
   console.log(`[relay] listening on :${port}`);

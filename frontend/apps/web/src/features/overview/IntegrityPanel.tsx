@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import type { ChainConfigView, TelemetrySnapshot } from '@hydroledger/shared';
 import { Button, Card, Chip } from '@/components/ui';
 import { formatLpm } from '@/lib/format';
@@ -23,6 +24,21 @@ export function IntegrityPanel({
     (preferredSectorId
       ? snapshots.find((s) => s.sectorId === preferredSectorId)
       : undefined) ?? snapshots[0];
+
+  const prevBlock = useRef<number | null>(chain.blockNumber);
+  const [tick, setTick] = useState(false);
+
+  useEffect(() => {
+    const next = chain.blockNumber;
+    if (next != null && prevBlock.current != null && next !== prevBlock.current) {
+      setTick(true);
+      const t = window.setTimeout(() => setTick(false), 400);
+      prevBlock.current = next;
+      return () => window.clearTimeout(t);
+    }
+    prevBlock.current = next;
+  }, [chain.blockNumber]);
+
   return (
     <Card className="space-y-3">
       <h2 className="label-caps text-text">Data integrity</h2>
@@ -32,7 +48,12 @@ export function IntegrityPanel({
       </div>
       <p className="font-mono text-[11px] text-text-2">
         Chain {chain.chainId}
-        {chain.blockNumber != null ? ` · block ${chain.blockNumber}` : ''}
+        {chain.blockNumber != null ? (
+          <>
+            {' · block '}
+            <span className={tick ? 'block-tick' : undefined}>{chain.blockNumber}</span>
+          </>
+        ) : null}
       </p>
       <p className="font-mono text-[11px] text-text-2">
         ε {chain.leakThresholdLpm.toFixed(1)} · day {chain.dayLengthSeconds}s

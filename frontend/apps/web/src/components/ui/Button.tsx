@@ -13,7 +13,7 @@ const variantClass: Record<Variant, string> = {
   primary: 'bg-accent text-accent-ink border border-accent hover:brightness-95',
   outline: 'bg-transparent text-accent border border-accent hover:bg-accent/10',
   ghost: 'bg-transparent text-text border border-transparent hover:border-border hover:bg-surface',
-  danger: 'bg-accent text-accent-ink border border-accent',
+  danger: 'bg-alert text-alert-ink border border-alert',
 };
 
 const sizeClass: Record<Size, string> = {

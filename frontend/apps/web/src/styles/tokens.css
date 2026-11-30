@@ -6,6 +6,8 @@
   --text-2: #a0a0a0;
   --accent: #ffc400;
   --accent-ink: #0a0a0a;
+  --alert: #ffc400;
+  --alert-ink: #0a0a0a;
   --hazard: repeating-linear-gradient(45deg, #ffc400 0 8px, #0a0a0a 8px 16px);
   --focus-ring: 0 0 0 2px var(--accent);
 }
