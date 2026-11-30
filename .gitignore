@@ -17,6 +17,8 @@ coverage/
 deployments/*.local.json
 mosquitto.conf
 start-simulation.ps1
+trigger-leak-sector-c.cmd
+trigger-leak-sector-c.ps1
 
 # OS / editor
 Thumbs.db
