@@ -8,6 +8,12 @@ import {
   writeStoredWallet,
 } from '@/lib/wallet';
 import { readRelaySession, relayLogin, writeRelaySession, type RelaySector } from '@/lib/relay';
+import {
+  alertAckKeys,
+  readAcknowledgedAlertIds,
+  writeAcknowledgedAlertIds,
+} from '@/lib/alertAck';
+import { getLiveSnapshot } from '@/data/liveStore';
 
 export type NetworkHealth = 'connected' | 'lagging' | 'unreachable';
 
@@ -53,7 +59,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   blockNumber: 1_842_901,
   networkHealth: 'connected',
   activeAlertCount: 0,
-  acknowledgedAlertIds: [],
+  acknowledgedAlertIds: readAcknowledgedAlertIds(),
   walletReady: false,
 
   connectWallet: async () => {
@@ -127,11 +133,18 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   setNetwork: (partial) => set(partial),
   setActiveAlertCount: (activeAlertCount) => set({ activeAlertCount }),
   acknowledgeAlert: (id) =>
-    set((s) =>
-      s.acknowledgedAlertIds.includes(id)
-        ? s
-        : { acknowledgedAlertIds: [...s.acknowledgedAlertIds, id] },
-    ),
+    set((s) => {
+      const alert = getLiveSnapshot().alerts.find((a) => a.id === id);
+      const extra = alert ? alertAckKeys(alert) : [id];
+      const merged = new Set([...s.acknowledgedAlertIds, ...extra]);
+      if (merged.size === s.acknowledgedAlertIds.length) return s;
+      const acknowledgedAlertIds = [...merged];
+      writeAcknowledgedAlertIds(acknowledgedAlertIds);
+      return {
+        acknowledgedAlertIds,
+        activeAlertCount: Math.max(0, s.activeAlertCount - 1),
+      };
+    }),
   isAlertAcknowledged: (id) => get().acknowledgedAlertIds.includes(id),
 }));
 

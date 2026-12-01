@@ -4,6 +4,7 @@ import { Skeleton, Chip } from '@/components/ui';
 import { useDashboard, useDashboardActions } from '@/data/hooks';
 import { useSessionStore } from '@/store/session';
 import { localSectorId } from '@/lib/localSector';
+import { isAlertAcknowledgedIn } from '@/lib/alertAck';
 import { AlertsPanel } from './AlertsPanel';
 import { KpiStrip } from './KpiStrip';
 import { LiveFlowChart } from './LiveFlowChart';
@@ -12,7 +13,7 @@ import { TopologyMap } from './TopologyMap';
 export function OverviewPage() {
   const { data, isLoading } = useDashboard();
   const role = useSessionStore((s) => s.role);
-  const isAlertAcknowledged = useSessionStore((s) => s.isAlertAcknowledged);
+  const acknowledgedAlertIds = useSessionStore((s) => s.acknowledgedAlertIds);
   const { selectSector, acknowledgeAlert } = useDashboardActions();
   const localId = localSectorId();
   const canAck = hasPermission(role, 'action:alert:acknowledge');
@@ -20,9 +21,9 @@ export function OverviewPage() {
   const unackedActive = useMemo(
     () =>
       (data?.alerts ?? []).filter(
-        (a) => a.status === 'active' && !isAlertAcknowledged(a.id),
+        (a) => a.status === 'active' && !isAlertAcknowledgedIn(a, acknowledgedAlertIds),
       ),
-    [data, isAlertAcknowledged],
+    [data, acknowledgedAlertIds],
   );
 
   const localSector = data?.sectors.find((s) => s.id === localId);

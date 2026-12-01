@@ -2,6 +2,8 @@ import type { Alert, SectorId } from '@hydroledger/shared';
 import { hasPermission, type Role } from '@hydroledger/shared';
 import { Button, Card, Chip, StatusGlyph } from '@/components/ui';
 import { formatRelativeTime, truncateHash } from '@/lib/format';
+import { isAlertAcknowledgedIn } from '@/lib/alertAck';
+import { useSessionStore } from '@/store/session';
 
 export type AlertsPanelVariant = 'overview' | 'page';
 
@@ -29,6 +31,7 @@ export function AlertsPanel({
   onOpenValve,
   onDetails,
 }: AlertsPanelProps) {
+  const acknowledgedAlertIds = useSessionStore((s) => s.acknowledgedAlertIds);
   const canAck = variant === 'overview' && hasPermission(role, 'action:alert:acknowledge') && onAcknowledge;
   const canIsolate = variant === 'page' && hasPermission(role, 'action:valve:isolate') && onIsolate;
   const canOpen = variant === 'page' && hasPermission(role, 'action:valve:isolate') && onOpenValve;
@@ -47,6 +50,7 @@ export function AlertsPanel({
         <ul className="space-y-3">
           {sorted.map((a) => {
             const isLocal = a.sectorId === localSectorId;
+            const acked = isAlertAcknowledgedIn(a, acknowledgedAlertIds);
             const showIsolate = Boolean(canIsolate && isLocal && !localValveClosed);
             const showOpen = Boolean(canOpen && isLocal && localValveClosed);
             return (
@@ -54,9 +58,10 @@ export function AlertsPanel({
                 key={a.id}
                 className={[
                   'rounded-card border border-border bg-bg p-3',
-                  a.severity === 'critical' && a.status === 'active' && variant === 'overview'
+                  a.severity === 'critical' && a.status === 'active' && variant === 'overview' && !acked
                     ? 'animate-pulse-critical border-alert'
                     : '',
+                  acked && variant === 'page' ? 'opacity-80' : '',
                 ].join(' ')}
               >
                 <div className="flex flex-wrap items-start gap-2">
@@ -72,12 +77,13 @@ export function AlertsPanel({
                         : ''}
                       {formatRelativeTime(a.detectedAt)}
                     </p>
-                    <div className="mt-2">
+                    <div className="mt-2 flex flex-wrap gap-1">
                       {a.txHash ? (
                         <Chip accent>On-chain {truncateHash(a.txHash)}</Chip>
                       ) : (
                         <Chip>Pending on-chain</Chip>
                       )}
+                      {acked ? <Chip>Acknowledged</Chip> : null}
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-1">

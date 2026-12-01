@@ -1,21 +1,6 @@
 import { getRelayUrl } from '@/lib/relay';
 
-export type ChainQueryMode = 'block' | 'date' | 'alert' | 'range' | 'alertTime' | 'type';
-
-export const CHAIN_QUERY_TYPES = [
-  'alert',
-  'anomaly',
-  'quota',
-  'normal',
-  'snapshot',
-  'reading',
-  'rollover',
-  'reset',
-  'reopen',
-  'admin',
-] as const;
-
-export type ChainQueryType = (typeof CHAIN_QUERY_TYPES)[number];
+export type ChainQueryMode = 'date' | 'range' | 'alertResolution';
 
 export interface ChainQueryParams {
   block?: string | number;

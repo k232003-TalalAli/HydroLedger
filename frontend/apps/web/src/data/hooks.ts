@@ -12,6 +12,7 @@ import {
 } from './liveStore';
 import { relayValveAction } from '@/lib/relay';
 import { localSectorId } from '@/lib/localSector';
+import { isAlertAcknowledgedIn } from '@/lib/alertAck';
 import { useSessionStore } from '@/store/session';
 
 export const queryKeys = {
@@ -27,9 +28,22 @@ export function useDashboardSync(): void {
   useEffect(() => {
     const push = () => {
       const snap = getLiveSnapshot();
-      qc.setQueryData(queryKeys.dashboard, snap);
+      const ack = useSessionStore.getState().acknowledgedAlertIds;
+      const unackedActive = snap.alerts.filter(
+        (a) => a.status === 'active' && !isAlertAcknowledgedIn(a, ack),
+      );
+      const adjusted = {
+        ...snap,
+        kpis: {
+          ...snap.kpis,
+          activeAlerts: unackedActive.length,
+          criticalAlerts: unackedActive.filter((a) => a.severity === 'critical').length,
+          warningAlerts: unackedActive.filter((a) => a.severity === 'warning').length,
+        },
+      };
+      qc.setQueryData(queryKeys.dashboard, adjusted);
       qc.setQueryData(queryKeys.citizen, getLiveCitizenSnapshot());
-      setActiveAlertCount(snap.kpis.activeAlerts);
+      setActiveAlertCount(unackedActive.length);
       setNetwork({
         blockNumber: snap.chain.blockNumber,
         networkHealth: snap.chainConnected ? 'connected' : 'unreachable',

@@ -206,12 +206,14 @@ export function startLiveStore(): () => void {
         } else if (flow.node_id === localId && local) {
           local.status = 'online';
           local.lastSeenAt = now;
-          local.lastUpdated = now;
+          // Don't churn lastUpdated while closed — Valves "Cause … · Nd ago" was jittering
+          // as MQTT kept resetting the stamp to "now" between chain polls.
           if (local.isValveClosed) {
             local.upstreamFlowLpm = 0;
             local.downstreamFlowLpm = 0;
             local.deltaQLpm = 0;
           } else {
+            local.lastUpdated = now;
             local.downstreamFlowLpm = flow.flow_rate;
             if (state.mqttUpstream != null) local.upstreamFlowLpm = state.mqttUpstream;
             local.deltaQLpm = Math.max(0, local.upstreamFlowLpm - local.downstreamFlowLpm);

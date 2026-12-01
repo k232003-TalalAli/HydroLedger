@@ -29,12 +29,16 @@ export function ValvesPage() {
         {data.sectors.map((s) => {
           const isLocal = s.id === localId;
           const cause = s.closeCause !== 0 ? `Cause ${closeCauseLabel(s.closeCause)}` : null;
-          // Skip sub-minute stamps — local MQTT lastUpdated churn made Sector_C flicker.
-          const ageMs = s.lastUpdated ? Date.now() - new Date(s.lastUpdated).getTime() : 0;
-          const when =
-            cause && s.lastUpdated && ageMs >= 60_000
-              ? formatRelativeTime(s.lastUpdated)
-              : null;
+          // Prefer alert detectedAt (stable). Avoid sector.lastUpdated — MQTT was resetting
+          // it to "now" every few seconds and the "· 3d ago" suffix danced on/off.
+          const closedAt =
+            data.alerts.find(
+              (a) =>
+                a.sectorId === s.id &&
+                ((s.closeCause === 1 && a.reason === 'ANOMALY_DETECTED') ||
+                  (s.closeCause === 2 && a.reason === 'QUOTA_EXCEEDED')),
+            )?.detectedAt ?? null;
+          const when = cause && closedAt ? formatRelativeTime(closedAt) : null;
           const meta = [cause, when].filter(Boolean).join(' · ');
           const closed = s.isValveClosed;
           const awaiting = closed && (data.awaitingOwnerReset || s.closeCause !== 0);

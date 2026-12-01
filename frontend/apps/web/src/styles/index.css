@@ -215,4 +215,7 @@
     font-size: 13px;
     color: var(--text-2);
   }
+  .uplot .u-select {
+    background: rgba(255, 196, 0, 0.18);
+  }
 }
