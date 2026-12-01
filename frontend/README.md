@@ -15,7 +15,7 @@ copy .env.example .env
 Edit `.env` for your laptop:
 
 - `VITE_LOCAL_SECTOR_ID` — `Sector_A`, `Sector_B`, or `Sector_C`
-- `VITE_RPC_URL` / contract addresses — match your local Besu deploy
+- `` /contract addresses — match your local Besu deploy
 - `VITE_RELAY_URL=http://127.0.0.1:4000` — wallet auth relay **and** Ledger chain-query API
 
 Then:

@@ -4,7 +4,8 @@ HydroLedger monitors a small water-distribution network, shuts a sector's valve 
 
 This file is the single document you need to understand how the whole project works and how it is implemented. It is written for human developers and for LLMs that are handed this repository cold. Everything here was checked against the source code in this repository.
 
-- Step-by-step setup of a laptop (B or C): [`Instructions.md`](./Instructions.md) (the original runbook, kept verbatim).
+- Step-by-step setup of a laptop (B or C): [`Instructions.md`](./Instructions.md).
+- Day-to-day start: `.\start-project.ps1` from the repo root (section 13).
 - Per-folder details: `blockchain/`, `broker/`, `middleware/`, `simulation/`, `hydro-contracts/`, `frontend/` each have a README (index in section 13).
 
 ---
@@ -127,6 +128,7 @@ Layers and responsibilities:
 | Ledger | Besu + two contracts | Immutable audit trail, quotas, roles, day clock |
 | Administration | `hydro-contracts/scripts/*` and `middleware/owner-reset.js` | Deploy, set quotas, reset sectors, advance the day, read history |
 | Presentation | `frontend/` (React + bridge) | Live dashboard, alerts, quotas, ledger verification, citizen view |
+| Sign-in and valve commands | `relay/` and `valve-gateway/` | MetaMask sign-in, then signed valve commands onto this laptop's broker |
 
 ---
 
@@ -135,9 +137,11 @@ Layers and responsibilities:
 ```text
 HydroLedger/
 ├── README.md                  <- this file (system overview)
-├── Instructions.md            <- original root README: Laptop B/C setup runbook (unchanged)
+├── Instructions.md            <- Laptop B/C setup runbook
+├── start-project.ps1          <- starts Besu (if down), broker, Node-RED, aggregator, relay, valve-gateway, dashboard
+├── .local-secrets.json        <- per-laptop JWT and valve HMAC secrets (gitignored, created on first relay start)
 ├── .gitignore                 <- ignores node_modules, .env, wallets.local.json, node keys, state/, artifacts/,
-│                                 cache/, mosquitto.conf, start-simulation.ps1, frontend build output
+│                                 cache/, mosquitto.conf, frontend build output, .local-secrets.json
 │
 ├── blockchain/                <- the Besu network
 │   ├── besu-net/              genesis.json, qbftConfigFile.json, node1..node4/key (validator keys, secret),
@@ -170,6 +174,12 @@ HydroLedger/
 │   ├── flows.json, flows.sector-a.json, flows.sector-c.json, make-sector-flows.js
 │   └── README.md
 │
+├── relay/                     <- sign-in (SIWE) and signed valve commands; also the Ledger chain-query API
+│   └── src/index.js           listens on http://127.0.0.1:4000
+│
+├── valve-gateway/             <- checks a signed valve command, then publishes actuation/valve locally
+│   └── src/index.js
+│
 └── frontend/                  <- pnpm workspace: dashboard
     ├── apps/web/              React 18 + Vite + Tailwind dashboard (port 5173)
     ├── apps/bridge/           MQTT <-> WebSocket bridge (port 8787)
@@ -180,7 +190,7 @@ HydroLedger/
     └── README.md
 ```
 
-Secrets that must never be committed or shared: `middleware/.env` (reporter key), `hydro-contracts/.env` (owner key), `hydro-contracts/wallets.local.json` (all four keys), `blockchain/besu-net/node*/key` (validator keys), `frontend/.env` (no secrets today, but gitignored).
+Secrets that must never be committed or shared: `middleware/.env` (reporter key), `hydro-contracts/.env` (owner key), `hydro-contracts/wallets.local.json` (all four keys), `blockchain/besu-net/node*/key` (validator keys), `frontend/.env`, `relay/.env`, `valve-gateway/.env`, and `.local-secrets.json` (this laptop's JWT and valve HMAC secrets).
 
 ---
 
@@ -441,9 +451,45 @@ A pnpm workspace in `frontend/` (Node 20+, pnpm 9). Stack: React 18, Vite 5, Typ
 * **Remote sectors** come from the chain only. The registry's flow fields change only on a breach, so for an open valve the latest **telemetry snapshot** is preferred; if it is older than 5 minutes the sector shows 0 and `stale`.
 * A closed valve always displays 0 flow.
 * Alerts are built from `SectorAlert` logs of the last 5000 blocks (newest 30); if a valve is closed but no log is found, a local placeholder alert is shown ("Pending on-chain").
-* Pressing **Open (MQTT)** only publishes `OPEN_VALVE` for the local sector; the UI waits for the chain to show the valve open and meanwhile shows "awaiting on-chain owner reset".
+* **Open** and **Isolate** go through the relay (section 11.1). The UI waits for the chain to show the valve open and meanwhile shows "awaiting on-chain owner reset".
 
-**Pages:** `/` Overview (KPIs, sector cards, alerts, live chart, integrity, quotas, event feed), `/flow`, `/alerts`, `/quotas`, `/ledger` (snapshots, events, verify-on-chain modal), `/valves`, `/reports` (CSV export), `/admin` (read-only chain config), `/public` (citizen view). **Roles** `citizen`, `operator`, `admin` gate navigation and the open-valve button (operators and admins can actuate). Roles are **client-side only** (a dev switcher driven by `VITE_DEV_ROLE_SWITCHER`; the default role is `operator`; the "Connect wallet" button is a stub). They are not an authorization system.
+**Pages:** `/` Overview (KPIs, sector cards, alerts, live chart, integrity, quotas, event feed), `/flow`, `/alerts`, `/quotas`, `/ledger` (snapshots, events, verify-on-chain modal), `/valves`, `/reports` (CSV export), `/admin` (read-only chain config), `/public` (citizen view). Until a wallet is connected the session is **citizen**. After a successful sign-in the session is **admin** or stays **citizen**, depending on the address (section 11.1). Citizens do not see Valves or Admin, and cannot isolate or open a valve.
+
+### 11.1 Wallet authentication
+
+The dashboard does not hold a private key. **Connect Wallet** asks MetaMask to sign a [SIWE](https://eips.ethereum.org/EIPS/eip-4361) message (EIP-4361). The signature proves the person controls that address. The key never leaves MetaMask.
+
+`start-project.ps1` starts the two processes this uses: `relay/` on `http://127.0.0.1:4000` and `valve-gateway/` on this laptop.
+
+1. The web app (`frontend/apps/web/src/lib/relay.ts`) asks `GET /auth/nonce?address=0x...`. The relay stores that nonce for 5 minutes, bound to that address, and will accept it once.
+2. MetaMask signs a message whose domain is the page host (`localhost:5173`), chain id is **1338**, and nonce is the one just issued.
+3. `POST /auth/login` checks the signature, the domain (`SIWE_DOMAIN`), the chain id, and that the nonce matches the address. It then decides the role:
+   * the address equals `OWNER_ADDRESS` in `relay/.env` → **admin**, with no sector of its own (a valve command must name the sector);
+   * otherwise `WaterQuotaRegistry.reporterSector(address)` is `Sector_A`, `Sector_B` or `Sector_C` → **admin** for that sector;
+   * any other address → **citizen**.
+4. The relay returns a JWT (default 15 minutes, `JWT_TTL_SECONDS`). The browser keeps it in `sessionStorage` under `hydroledger.relaySession`. Disconnect, expiry, or a tab with no session returns the user to citizen. The token's issuer is `hydroledger-relay` and its audience is `hydroledger-web`.
+
+**Valve commands.** An admin Open or Isolate calls `POST /valve` with `Authorization: Bearer <jwt>` (at most 10 per minute). Citizens receive 403. The relay builds `sector|command|nonce|issuedAt|requestedBy`, HMAC-SHA256-signs it with `COMMAND_HMAC_SECRET`, and publishes that envelope to `valves/<sector>/command`. `valve-gateway` (this laptop's `SECTOR_ID`) rejects a bad signature, the wrong sector, a timestamp older than `MAX_COMMAND_AGE_SECONDS` (60), or a nonce it has already seen. A command it accepts is republished on the local broker as `{"command":"OPEN_VALVE"|"CLOSE_VALVE","reason":"UI_OPERATOR"}` on `actuation/valve`. From there the aggregator behaves as it does for any other valve message.
+
+**Secrets.** If `JWT_SECRET` or `COMMAND_HMAC_SECRET` is missing or still `change-me` / `change-me-too`, the first start writes random values to the repo-root `.local-secrets.json`. The relay and the valve-gateway on the same laptop both read that file. Each laptop has its own file. Do not copy it between laptops, and do not commit it.
+
+**One-time env, before the first `start-project.ps1` that should accept a login:**
+
+| File | What to set |
+| --- | --- |
+| `relay/.env` (from `relay/.env.example`) | `RPC_URL` = this laptop's Besu RPC (A `http://127.0.0.1:8546`, B and C `http://127.0.0.1:8545`). `REGISTRY_ADDRESS` from `hydro-contracts/deployments/besu.json`. `OWNER_ADDRESS` = the contract owner. Leave the two secrets as the placeholders. |
+| `valve-gateway/.env` (from `valve-gateway/.env.example`) | `SECTOR_ID` = this laptop's sector. Leave `COMMAND_HMAC_SECRET=change-me-too`. |
+| `frontend/.env` | `VITE_LOCAL_SECTOR_ID` = the same sector. `VITE_RELAY_URL=http://127.0.0.1:4000`. |
+
+**Sign in:**
+
+1. MetaMask → Add wallet → Import account → paste this laptop's reporter key (`PRIVATE_KEY` in `middleware/.env`). The owner key (`OWNER_PRIVATE_KEY` in `hydro-contracts/.env`) also signs in as admin. Laptops B and C should import only their own reporter key.
+2. Open http://localhost:5173 → **Connect Wallet** → select that account → sign the message.
+3. The top bar shows **ADMIN**. Any other address stays **CITIZEN**.
+
+`GET` and `POST /chain-query` on the relay are not behind this login. They are the same read-only queries as `hydro-contracts/scripts/admin/chain-query.js`, for the Ledger page.
+
+This login does not replace the chain's owner and reporter rules. A signed-in admin can ask the local broker to open or close a valve. Reopening a leak on-chain still requires the owner (`reset-sector.js` or `owner-reset.js`). Node-RED can still publish `OPEN_VALVE` or `CLOSE_VALVE` straight to `actuation/valve`, and the MQTT bridge does not check the JWT.
 
 The frontend never writes to the chain. It reads with ethers using hand-copied ABIs in `apps/web/src/lib/abis.ts`; keep them in sync with the contracts.
 
@@ -482,7 +528,7 @@ The frontend never writes to the chain. It reads with ethers using hand-copied A
 
 ### 12.4 `frontend/.env`
 
-`VITE_RPC_URL`, `VITE_CHAIN_ID` (1338), `VITE_CHAIN_NAME`, `VITE_REGISTRY_ADDRESS`, `VITE_TELEMETRY_ADDRESS`, `VITE_BRIDGE_WS_URL` (`ws://127.0.0.1:8787`), `VITE_LOCAL_SECTOR_ID` (this laptop's sector), `VITE_DEV_ROLE_SWITCHER`. `MQTT_URL` and `BRIDGE_PORT` are listed in the same file but the bridge reads them from the **process environment**, not from `.env`; export them in the shell if you need non-default values.
+`VITE_RPC_URL`, `VITE_CHAIN_ID` (1338), `VITE_CHAIN_NAME`, `VITE_REGISTRY_ADDRESS`, `VITE_TELEMETRY_ADDRESS`, `VITE_BRIDGE_WS_URL` (`ws://127.0.0.1:8787`), `VITE_LOCAL_SECTOR_ID` (this laptop's sector), `VITE_RELAY_URL` (`http://127.0.0.1:4000`, wallet sign-in and chain-query). `MQTT_URL` and `BRIDGE_PORT` are listed in the same file but the bridge reads them from the **process environment**, not from `.env`; export them in the shell if you need non-default values.
 
 ---
 
@@ -498,8 +544,26 @@ The frontend never writes to the chain. It reads with ethers using hand-copied A
 | `simulation/` | Node-RED flows, which file goes on which laptop, leak demo |
 | `hydro-contracts/` | Contracts, wallets, deploy, owner admin scripts |
 | `frontend/` | Dashboard, bridge, data flow, env, API contract (`API_CONTRACT.md`) |
+| `relay/`, `valve-gateway/` | No folder README. Sign-in and signed valve commands are section 11.1 |
 
-**Daily start order (every laptop):** Docker Desktop and Tailscale connected, then Laptop A's Besu nodes first, then your node (`docker compose up -d` in `blockchain/besu-setup`), check `node chain.js status` (blocks match Laptop A), then Mosquitto, Node-RED, `node aggregator.js` (all three via `start-simulation.ps1` if you created it; it is gitignored on purpose). Laptop A also starts `node owner-reset.js` if automatic owner resets are wanted. Dashboard: `pnpm --filter @hydroledger/shared build`, then `pnpm --filter @hydroledger/bridge dev` and `pnpm --filter @hydroledger/web dev` from `frontend/`.
+**Daily start (every laptop).** Docker Desktop and Tailscale connected. Laptop A's Besu nodes must be up before B or C. From the repo root:
+
+```powershell
+.\start-project.ps1                 # laptops B and C: full stack
+.\start-project.ps1 -Owner          # laptop A: also runs owner-reset.js (all sectors)
+.\start-project.ps1 -Secure         # laptop A: owner-reset.js secure (Sector_A only)
+.\start-project.ps1 -Frontend       # bridge + web only
+.\start-project.ps1 -Backend        # broker, Node-RED, aggregator, relay, valve-gateway
+.\start-project.ps1 -Backend -Secure
+```
+
+`-Frontend` and `-Backend` cannot be combined. With neither flag, both sides start. `-Owner` and `-Secure` together run owner-reset in secure mode. `-Frontend` does not start owner-reset.
+
+The script runs `docker compose up -d` in `blockchain/besu-setup` when the Besu containers are not already running, and leaves them alone when they are. It stops a running Windows Mosquitto service so port 1883 is free, then starts Mosquitto, Node-RED, the relay, the valve-gateway, and (on `-Owner` or `-Secure`) `owner-reset.js` with no windows. The **aggregator runs in this same window**. Bridge and web are hidden too; the script opens http://localhost:5173. The first frontend start runs `pnpm install` if `frontend/node_modules` is missing, then builds `@hydroledger/shared`.
+
+Ctrl+C, the aggregator exiting, or closing this window stops every process the script started. Besu containers keep running. Stop those later with `docker compose down` from `besu-setup` (never `-v`). Hidden logs are in `logs\`.
+
+Node-RED must already have this laptop's flow deployed (section 10.2 and `Instructions.md` step 6b). `relay/.env` and `valve-gateway/.env` must exist before sign-in will work (section 11.1). Check sync with `node chain.js status` from `blockchain/chain-client` when the chain looks behind.
 
 **Owner commands** (Laptop A, in `hydro-contracts/`, all use the `besu` network):
 
@@ -551,7 +615,7 @@ These were found by reading the code and files in this repository. None are hidd
 4. **The dashboard's citizen view hard-codes `Sector_C`** as "your sector" (`getLiveCitizenSnapshot`), and the local-sector fallback is also `Sector_C`. Set `VITE_LOCAL_SECTOR_ID` for the main dashboard; the public page still highlights `Sector_C`.
 5. **The bridge listens on all interfaces** (the `ws` default) even though its startup log says `127.0.0.1`, and it publishes any topic a client asks for. Do not expose port 8787 through the firewall.
 6. **Bridge env vars** (`MQTT_URL`, `BRIDGE_PORT`) are not loaded from `frontend/.env`.
-7. **Roles and the wallet button in the dashboard are UI only.** Authorization lives in the contracts (owner / reporter) and on the network (Tailscale, firewall).
+7. **Dashboard sign-in is per laptop, and it is not the only way onto the broker.** Admin versus citizen is decided by the relay after a MetaMask signature (section 11.1). Node-RED can still publish `OPEN_VALVE` or `CLOSE_VALVE` directly to `actuation/valve`, and the MQTT bridge does not check the JWT. On-chain writes still require the reporter or owner key.
 8. **A manual `OPEN_VALVE` does not cancel a breach write that is still retrying.** The aggregator clears its lock, but the queued `updateSectorState` keeps retrying and can still land afterwards, so the chain can show the sector closed although the local valve was reopened. Fix the chain state with `reset-sector.js`.
 9. **`dailyVolumeUsed` is trusted from the reporter.** A compromised reporter can under-report; remove its key on-chain to contain it.
 10. **Clocks matter.** The aggregator computes the day from the laptop clock, the contract from `block.timestamp`. A few seconds of skew only delays the rollover (it retries every 15 s); a badly wrong clock delays it a lot. Run `w32tm /resync` on Windows.
@@ -587,8 +651,12 @@ These were found by reading the code and files in this repository. None are hidd
 | Stale sensor | No valid reading for more than `STALE_AFTER_SEC` |
 | Breach | A confirmed leak (`ANOMALY_DETECTED`) or quota overrun (`QUOTA_EXCEEDED`) |
 | Close cause | `0` none, `1` leak, `2` quota (on-chain `closeCause`) |
-| Reporter | Wallet bound to one sector that may write that sector's data |
-| Owner | The contract administrator wallet (Laptop A) |
+| Reporter | Wallet bound to one sector that may write that sector's data. The same address signs in to the dashboard as admin for that sector |
+| Owner | The contract administrator wallet (Laptop A). The same address signs in to the dashboard as admin |
+| Citizen | A dashboard session with no owner or reporter address: read-only, no valve commands |
+| SIWE | Sign-In with Ethereum. MetaMask signs a login message; the relay checks it and issues a JWT |
+| Relay | `relay/` on port 4000: nonce, login, JWT, and the signed valve envelope |
+| Valve gateway | `valve-gateway/`: checks that envelope, then publishes `actuation/valve` on the local broker |
 | Snapshot | A 4-minute averaged telemetry record in `WaterTelemetryLog` |
 | Rollover | Starting a new quota day for a sector (`rolloverQuotaDay`) |
 | Bootnode | `hydro-node1`, the peer other nodes use to find the network |

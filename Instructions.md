@@ -290,25 +290,35 @@ Click **Import**, then **Deploy**. Press Ctrl+C in PowerShell to stop Node-RED. 
 
 ## 7. Run the system
 
-Order matters: **Laptop A's nodes first**, then your node (step 4c, already running), then the rest.
+Order matters: **Laptop A's nodes first**, then yours. `start-project.ps1` starts your Besu node if it is not already running. It does not start Laptop A's nodes.
 
-### open 3 terminals on powershell and run:
+From the repo root (`$P`), one window:
 
 ```powershell
-# Window 1
-cd $P\broker
-& "C:\Program Files\mosquitto\mosquitto.exe" -c mosquitto.conf -v
-
-# Window 2
-node-red
-
-# Window 3
-cd $P\middleware
-node aggregator.js
+.\start-project.ps1
 ```
 
-Optional: Create a powershell script: .\start-simulation.ps1 (already present on Laptop A and B)
-that starts all 3. Make sure it is present in gitignore, because its contents vary across systems, as Laptop A needs to run other files first.
+That is the normal command for laptops B and C. Do not pass `-Owner` or `-Secure` on those laptops. Those flags are for Laptop A, which also runs `owner-reset.js`.
+
+The script starts Mosquitto, Node-RED, the aggregator, the sign-in relay, the valve gateway, and the dashboard. The **aggregator log stays in this window**. Everything else is hidden. It opens http://localhost:5173. Hidden logs are in `$P\logs`.
+
+Ctrl+C stops those processes. The Besu container keeps running. Stop it later with `docker compose down` from `besu-setup` (never `-v`).
+
+Other forms, from the same folder:
+
+```powershell
+.\start-project.ps1 -Backend     # broker, Node-RED, aggregator, relay, valve-gateway
+.\start-project.ps1 -Frontend    # dashboard only (bridge + web)
+```
+
+Before the first start that should accept a wallet login, copy the two env files and set this laptop's sector. Details of how sign-in works are in the root `README.md`, section 11.1.
+
+```powershell
+copy relay\.env.example relay\.env
+copy valve-gateway\.env.example valve-gateway\.env
+```
+
+In `relay\.env`, set `RPC_URL=http://127.0.0.1:8545` and `REGISTRY_ADDRESS` to `CONTRACT_ADDRESS` from `hydro-contracts\deployments\besu.json`. Leave `JWT_SECRET` and `COMMAND_HMAC_SECRET` as the placeholders. In `valve-gateway\.env`, set `SECTOR_ID` to `Sector_B` or `Sector_C` and leave `COMMAND_HMAC_SECRET` as the placeholder. In `frontend\.env`, set `VITE_LOCAL_SECTOR_ID` to the same sector and `VITE_RELAY_URL=http://127.0.0.1:4000`.
 
 ### What the aggregator log must show
 
@@ -400,42 +410,35 @@ Within about 30 seconds your aggregator logs `[CHAIN] Owner reset observed` and 
 ---
 
 ## 9. Every day after setup
-### 9a. Start the Backend
+
+With Docker Desktop and Tailscale connected, Laptop A's nodes must already be running. From the project root, run:
 
 ```powershell
-# 1. Docker Desktop open, Tailscale Connected, Laptop A's nodes running
-cd $P\blockchain\besu-setup
-docker compose up -d
-
-# 2. Check you are in sync (block matches Laptop A)
-cd ..\chain-client
-node chain.js status
-
-# 3. Start everything else (laptop B needs to create the ps1 script first)
 cd $P
-powershell -ExecutionPolicy Bypass -File .\start-simulation.ps1
+.\start-project.ps1
 ```
 
-To stop: close the three windows (or Ctrl+C in each). Stop the node with `docker compose down` from `besu-setup` (never `-v`).
+That starts Besu if this laptop's containers are down, then the broker, Node-RED, aggregator, relay, valve gateway, and dashboard. The aggregator runs in this window and the browser opens at http://localhost:5173.
 
-If the laptop was off for a while, just do step 1. The node catches up on its own.
-
-### 9b. Start the Frontend
-
-Navigate to frontend/ and Open 3 terminal windows, and run:
+if powershell deines permission to run the script, run it with:
 
 ```powershell
-# Window 1
-pnpm --filter @hydroledger/shared build
-
-# Window 2
-pnpm --filter @hydroledger/bridge dev
-
-# Window 3
-pnpm --filter @hydroledger/web dev
+cd $P
+powershell -ExecutionPolicy Bypass -File .\start-project.ps1
 ```
 
-The project is now live at http://localhost:5173
+
+To check that your blocks match Laptop A, from `blockchain\chain-client`:
+
+```powershell
+node chain.js status
+```
+
+Ctrl+C stops everything the script started. Besu keeps running. If the laptop was off for a while, starting the script is enough: the node catches up on its own. Stop the node with `docker compose down` from `besu-setup` (never `-v`).
+
+### Sign in
+
+The page opens as a citizen. To act as this sector's admin, import this laptop's reporter key into MetaMask (`PRIVATE_KEY` from `middleware\.env`), then **Connect Wallet** and sign the message. The top bar should show **ADMIN**. How that check works is in the root `README.md`, section 11.1.
 
 
 
