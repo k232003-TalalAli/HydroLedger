@@ -2,6 +2,12 @@
  * Redeploy only WaterTelemetryLog (keeps the existing registry / sectors / reporters).
  * Use after upgrading the telemetry ABI (averages + readings). Prints the new TELEMETRY_CONTRACT_ADDRESS.
  *
+ * After this runs, on EVERY laptop update:
+ *   - middleware/.env  TELEMETRY_CONTRACT_ADDRESS
+ *   - frontend/.env    VITE_TELEMETRY_ADDRESS
+ * then restart aggregators and the web dashboard (Vite reads env only at startup).
+ * Skipping the frontend update leaves remotes at 0 L/min while local MQTT still looks fine.
+ *
  *   npx hardhat run scripts/redeploy-telemetry.js --network besu
  */
 const fs = require("fs");

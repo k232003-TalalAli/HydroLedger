@@ -25,7 +25,8 @@ Reasons: `ANOMALY_DETECTED`, `QUOTA_EXCEEDED`, `OWNER_RESET`, `DAILY_ROLLOVER`.
 ## On-chain (chainId 1338)
 
 - `WaterQuotaRegistry` — `0xADc48A06940CB4F9066d66891170BE573b47453B`
-- `WaterTelemetryLog` — `0x9Ce5460C7A51548757a0A42BCCd19c998C27188B` (confirm against `hydro-contracts/deployments/besu.json`)
+- `WaterTelemetryLog` — `0x9Ce5460C7A51548757a0A42BCCd19c998C27188B`
+- **Source of truth:** `hydro-contracts/deployments/besu.json`. After redeploy, update `frontend/.env` `VITE_REGISTRY_ADDRESS` / `VITE_TELEMETRY_ADDRESS` on every laptop (and restart Vite). A stale telemetry address leaves remotes at 0 while local MQTT still looks fine.
 - Flows/volumes scaled **×100**
 - Sectors: `Sector_A`, `Sector_B`, `Sector_C`
 - Alert reasons: `ANOMALY_DETECTED`, `QUOTA_EXCEEDED`

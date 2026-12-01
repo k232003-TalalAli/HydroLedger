@@ -50,7 +50,7 @@ CONTRACT_ADDRESS            = 0xADc48A06940CB4F9066d66891170BE573b47453B
 TELEMETRY_CONTRACT_ADDRESS  = 0x9Ce5460C7A51548757a0A42BCCd19c998C27188B
 ```
 
-If Laptop A ever redeploys, these change, so check the file and tell B and C the new ones.
+If Laptop A ever redeploys (full deploy or `redeploy-telemetry.js`), these change, so check the file and tell B and C the new ones. Update them in **both** `middleware\.env` (`CONTRACT_ADDRESS` / `TELEMETRY_CONTRACT_ADDRESS`) **and** `frontend\.env` (`VITE_REGISTRY_ADDRESS` / `VITE_TELEMETRY_ADDRESS`), then restart the aggregator and the web dashboard. Leaving an old `VITE_TELEMETRY_ADDRESS` makes remote sectors show 0 flow on the overview even when snapshots are writing.
 
 ---
 
@@ -318,7 +318,7 @@ copy relay\.env.example relay\.env
 copy valve-gateway\.env.example valve-gateway\.env
 ```
 
-In `relay\.env`, set `RPC_URL=http://127.0.0.1:8545` and `REGISTRY_ADDRESS` to `CONTRACT_ADDRESS` from `hydro-contracts\deployments\besu.json`. Leave `JWT_SECRET` and `COMMAND_HMAC_SECRET` as the placeholders. In `valve-gateway\.env`, set `SECTOR_ID` to `Sector_B` or `Sector_C` and leave `COMMAND_HMAC_SECRET` as the placeholder. In `frontend\.env`, set `VITE_LOCAL_SECTOR_ID` to the same sector and `VITE_RELAY_URL=http://127.0.0.1:4000`.
+In `relay\.env`, set `RPC_URL=http://127.0.0.1:8545` and `REGISTRY_ADDRESS` to `CONTRACT_ADDRESS` from `hydro-contracts\deployments\besu.json`. Leave `JWT_SECRET` and `COMMAND_HMAC_SECRET` as the placeholders. In `valve-gateway\.env`, set `SECTOR_ID` to `Sector_B` or `Sector_C` and leave `COMMAND_HMAC_SECRET` as the placeholder. In `frontend\.env`, set `VITE_LOCAL_SECTOR_ID` to the same sector, `VITE_RELAY_URL=http://127.0.0.1:4000`, and `VITE_REGISTRY_ADDRESS` / `VITE_TELEMETRY_ADDRESS` to the current `registry` / `telemetry` from `besu.json` (same values as this laptop's `middleware\.env`).
 
 ### What the aggregator log must show
 
@@ -457,5 +457,6 @@ The page opens as a citizen. To act as this sector's admin, import this laptop's
 | `[CHAIN] Rollover not finished ... chain clock not at the new day yet` and it keeps repeating | Run `w32tm /resync` as Administrator on every laptop, then restart the aggregator. |
 | `[WARMUP] waiting for: Upstream_Master,Sector_B` forever | Node-RED is not running or the flow is not deployed. Open http://127.0.0.1:1880 and click **Deploy**. |
 | `read-history.js` says `Missing ...besu.json` | Copy `hydro-contracts\deployments\besu.json` from Laptop A, or add `CONTRACT_ADDRESS` and `TELEMETRY_CONTRACT_ADDRESS` to `hydro-contracts\.env`. |
+| Dashboard: my sector OK, other sectors `0.0` / low "Sectors online" | `frontend\.env` `VITE_TELEMETRY_ADDRESS` (or registry) is stale after a redeploy. Copy `telemetry` / `registry` from `besu.json`, match `middleware\.env`, restart the web server. Remotes only come from chain snapshots, not from the other laptop's MQTT. |
 | `npm.ps1 cannot be loaded` | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` |
 | Docker error about `genesis.json (Is a directory)` | A mounted path became a folder. Make sure `besu-net\genesis.json`, `besu-net\node3\key` (or `node4`) and `besu-net\static\static-nodes-3.json` (or `-4`) are real **files**. Delete any same-named folders, copy the real files from Laptop A, then `docker compose down -v` and `docker compose up -d`. This is the only case where `-v` is OK, and the node will re-download the chain. |

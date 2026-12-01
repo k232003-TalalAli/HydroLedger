@@ -38,7 +38,7 @@ Never use a validator key (`besu-net/nodeN/key`) as `PRIVATE_KEY`. Use the **rep
 
 ## 2. Environment variables (`.env`)
 
-Template for laptop B (laptop A: `SECTOR_ID=Sector_A`, `EXPECTED_DOWNSTREAM=Sector_A` and `RPC_URL=http://127.0.0.1:8546`; laptop C: `Sector_C`). Take the two addresses from `hydro-contracts/deployments/besu.json`.
+Template for laptop B (laptop A: `SECTOR_ID=Sector_A`, `EXPECTED_DOWNSTREAM=Sector_A` and `RPC_URL=http://127.0.0.1:8546`; laptop C: `Sector_C`). Take the two addresses from `hydro-contracts/deployments/besu.json`. Whenever those addresses change (deploy or `redeploy-telemetry.js`), update this file **and** that laptop's `frontend/.env` (`VITE_REGISTRY_ADDRESS` / `VITE_TELEMETRY_ADDRESS`) — the dashboard does not read `middleware/.env`.
 
 ```env
 DRY_RUN=true

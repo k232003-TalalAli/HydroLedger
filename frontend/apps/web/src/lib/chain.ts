@@ -277,6 +277,32 @@ export async function readChainState(): Promise<ChainReadResult> {
       }
     }
 
+    // Historical SectorAlert logs stay on-chain forever. Only keep an alert "active"
+    // when that sector's valve is still closed for the matching cause; otherwise resolved.
+    // If several match, only the newest per sector stays active.
+    const newestActive = new Map<SectorId, Alert>();
+    for (const a of alerts) {
+      const sector = sectors.find((s) => s.id === a.sectorId);
+      const matchesClosed =
+        !!sector?.isValveClosed &&
+        ((sector.closeCause === 1 && a.reason === 'ANOMALY_DETECTED') ||
+          (sector.closeCause === 2 && a.reason === 'QUOTA_EXCEEDED'));
+      if (!matchesClosed) {
+        a.status = 'resolved';
+        continue;
+      }
+      const prev = newestActive.get(a.sectorId);
+      const aBlock = a.blockNumber ?? -1;
+      const prevBlock = prev?.blockNumber ?? -1;
+      if (!prev || aBlock > prevBlock || (aBlock === prevBlock && a.detectedAt > prev.detectedAt)) {
+        if (prev) prev.status = 'resolved';
+        a.status = 'active';
+        newestActive.set(a.sectorId, a);
+      } else {
+        a.status = 'resolved';
+      }
+    }
+
     return {
       connected: true,
       blockNumber,

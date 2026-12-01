@@ -361,7 +361,7 @@ The aggregator deliberately holds only the low-privilege reporter key. The owner
 
 ### 8.4 Hardhat project
 
-`hardhat.config.js`: Solidity 0.8.24, `evmVersion: london`, optimizer 200 runs; networks `hardhat` (hardfork london, zero base fee) and `besu` (`RPC_URL`, chain 1338, accounts from `OWNER_PRIVATE_KEY`, `gasPrice 0`). `npx hardhat test` runs registry + telemetry suites (including a "no PUSH0 in bytecode" check); the first run downloads the compiler from `binaries.soliditylang.org`. `deploy.js` deploys the registry (day length), adds the three sectors with their quotas and reporters, deploys the telemetry log, writes `deployments/besu.json`, and prints ready-to-paste `.env` lines for each laptop. **Do not deploy twice** (it creates a second, unused set of contracts). To replace only telemetry after an ABI change: `npx hardhat run scripts/redeploy-telemetry.js --network besu`.
+`hardhat.config.js`: Solidity 0.8.24, `evmVersion: london`, optimizer 200 runs; networks `hardhat` (hardfork london, zero base fee) and `besu` (`RPC_URL`, chain 1338, accounts from `OWNER_PRIVATE_KEY`, `gasPrice 0`). `npx hardhat test` runs registry + telemetry suites (including a "no PUSH0 in bytecode" check); the first run downloads the compiler from `binaries.soliditylang.org`. `deploy.js` deploys the registry (day length), adds the three sectors with their quotas and reporters, deploys the telemetry log, writes `deployments/besu.json`, and prints ready-to-paste `.env` lines for each laptop. **Do not deploy twice** (it creates a second, unused set of contracts). To replace only telemetry after an ABI change: `npx hardhat run scripts/redeploy-telemetry.js --network besu`, then copy the new `telemetry` address into **every** `middleware/.env` (`TELEMETRY_CONTRACT_ADDRESS`) **and** every `frontend/.env` (`VITE_TELEMETRY_ADDRESS`) and restart aggregators + the web dashboard.
 
 ---
 
@@ -523,7 +523,7 @@ The frontend never writes to the chain. It reads with ethers using hand-copied A
 
 ### 12.2 `hydro-contracts/.env` (Laptop A; read-only scripts on B/C need only `RPC_URL`)
 
-`OWNER_PRIVATE_KEY`, `RPC_URL` (default `http://127.0.0.1:8545`), `REPORTER_ADDRESS_A/B/C` (addresses, not keys), `INITIAL_QUOTA_LITERS_A/B/C` (5000), `MIN_SNAPSHOT_INTERVAL_SECONDS` (100), `DAY_LENGTH_SECONDS` (600, fixed at deploy). A reading-only laptop without `deployments/besu.json` can instead set `CONTRACT_ADDRESS` and `TELEMETRY_CONTRACT_ADDRESS`. To upgrade only telemetry after a snapshot ABI change: `npx hardhat run scripts/redeploy-telemetry.js --network besu`.
+`OWNER_PRIVATE_KEY`, `RPC_URL` (default `http://127.0.0.1:8545`), `REPORTER_ADDRESS_A/B/C` (addresses, not keys), `INITIAL_QUOTA_LITERS_A/B/C` (5000), `MIN_SNAPSHOT_INTERVAL_SECONDS` (100), `DAY_LENGTH_SECONDS` (600, fixed at deploy). A reading-only laptop without `deployments/besu.json` can instead set `CONTRACT_ADDRESS` and `TELEMETRY_CONTRACT_ADDRESS`. To upgrade only telemetry after a snapshot ABI change: `npx hardhat run scripts/redeploy-telemetry.js --network besu` — then refresh `TELEMETRY_CONTRACT_ADDRESS` / `VITE_TELEMETRY_ADDRESS` on all laptops (see §12.4).
 
 ### 12.3 `blockchain/besu-setup/.env`
 
@@ -531,7 +531,9 @@ The frontend never writes to the chain. It reads with ethers using hand-copied A
 
 ### 12.4 `frontend/.env`
 
-`VITE_RPC_URL`, `VITE_CHAIN_ID` (1338), `VITE_CHAIN_NAME`, `VITE_REGISTRY_ADDRESS`, `VITE_TELEMETRY_ADDRESS`, `VITE_BRIDGE_WS_URL` (`ws://127.0.0.1:8787`), `VITE_LOCAL_SECTOR_ID` (this laptop's sector), `VITE_RELAY_URL` (`http://127.0.0.1:4000`, wallet sign-in and chain-query). `MQTT_URL` and `BRIDGE_PORT` are listed in the same file but the bridge reads them from the **process environment**, not from `.env`; export them in the shell if you need non-default values.
+`VITE_RPC_URL` (A: `http://127.0.0.1:8546`; B/C: `http://127.0.0.1:8545`), `VITE_CHAIN_ID` (1338), `VITE_CHAIN_NAME`, `VITE_REGISTRY_ADDRESS`, `VITE_TELEMETRY_ADDRESS`, `VITE_BRIDGE_WS_URL` (`ws://127.0.0.1:8787`), `VITE_LOCAL_SECTOR_ID` (this laptop's sector), `VITE_RELAY_URL` (`http://127.0.0.1:4000`, wallet sign-in and chain-query). `MQTT_URL` and `BRIDGE_PORT` are listed in the same file but the bridge reads them from the **process environment**, not from `.env`; export them in the shell if you need non-default values.
+
+**Address sync (easy to get wrong):** `VITE_REGISTRY_ADDRESS` and `VITE_TELEMETRY_ADDRESS` must match `hydro-contracts/deployments/besu.json` **and** each laptop's `middleware/.env` (`CONTRACT_ADDRESS` / `TELEMETRY_CONTRACT_ADDRESS`). After `deploy.js` or `redeploy-telemetry.js`, update **every** laptop's `frontend/.env` and restart the web process (Vite caches env at startup). If you leave an old `VITE_TELEMETRY_ADDRESS`, the dashboard still shows **your** sector from MQTT, but remotes stay at **0 L/min** and **Sectors online** stays low even when snapshots are confirming in the aggregator log.
 
 ---
 
@@ -627,6 +629,7 @@ These were found by reading the code and files in this repository. None are hidd
 13. **`passwords.txt` and `acl.conf`** (optional ESP32 LAN listener) are not in `.gitignore`; never commit them.
 14. **`frontend/packages/shared/src/merkle.ts` is a demo** (FNV hash, not keccak) that nothing in the live path uses; the backend has no Merkle batches.
 15. **No `.env.example` exists in `middleware/`**; the template is in section 12.1 and `middleware/README.md`.
+16. **Stale `VITE_TELEMETRY_ADDRESS` after a telemetry redeploy.** The old `WaterTelemetryLog` address keeps working as a contract, so the UI does not error — it just never sees new averages. Symptom: local sector OK, remotes `0` / low "Sectors online". Fix: paste `telemetry` from `deployments/besu.json` into every `frontend/.env` and restart Vite.
 
 ---
 

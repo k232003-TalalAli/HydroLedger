@@ -15,8 +15,11 @@ copy .env.example .env
 Edit `.env` for your laptop:
 
 - `VITE_LOCAL_SECTOR_ID` — `Sector_A`, `Sector_B`, or `Sector_C`
-- `VITE_REGISTRY_ADDRESS` / `VITE_TELEMETRY_ADDRESS` — match `hydro-contracts/deployments/besu.json`
+- `VITE_RPC_URL` — Laptop A `http://127.0.0.1:8546`; B and C `http://127.0.0.1:8545`
+- `VITE_REGISTRY_ADDRESS` / `VITE_TELEMETRY_ADDRESS` — **must** match `registry` / `telemetry` in `hydro-contracts/deployments/besu.json` (and the same addresses in `middleware/.env`)
 - `VITE_RELAY_URL=http://127.0.0.1:4000` — wallet auth relay **and** Ledger chain-query API
+
+> **After any contract redeploy (especially `redeploy-telemetry.js`), update `VITE_TELEMETRY_ADDRESS` on every laptop and restart the web dev server.** Vite only reads `.env` at startup. An old telemetry address is a silent failure: your own sector still looks fine via MQTT, but remote sectors show **0 flow**, **stale/offline**, and a low **Sectors online** count even though aggregators are writing snapshots. Confirm with `node scripts/admin/read-sector.js Sector_C` in `hydro-contracts` (uses `besu.json`) vs what the dashboard shows.
 
 Then:
 close and re open terminal
@@ -29,8 +32,16 @@ pnpm --filter @hydroledger/web dev
 Open http://localhost:5173
 
 - Bridge: `ws://127.0.0.1:8787` ↔ MQTT `1883`
-- Web reads Besu via ethers (private chain)
+- Web reads Besu via ethers (private chain). **Remote** sectors come from on-chain `latestSnapshot` only (not from other laptops' MQTT).
 - Ledger **Chain query** panel needs the relay running (`cd ../relay; npm start`) — same queries as `hydro-contracts` `chain-query.js`
+
+## Troubleshooting remote sectors
+
+| Symptom | Likely cause |
+| --- | --- |
+| Local sector correct, remotes `0.0` / `1/3` online | Stale `VITE_TELEMETRY_ADDRESS` (or wrong `VITE_RPC_URL`). Copy `telemetry` from `besu.json`, restart web. |
+| Remotes stay `0` after 2+ minutes even with fresh address | That sector has no recent average snapshot, or it is older than 5 minutes (UI marks remote flow stale). Check `read-sector.js`. |
+| Laptop B/C never appear online on A | Their aggregators are not writing to the **same** telemetry contract the dashboard reads. |
 
 ## Wallet auth + admin (Laptop A / B / C)
 

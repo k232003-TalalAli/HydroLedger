@@ -102,9 +102,22 @@ npx hardhat run scripts/deploy.js --network besu
 4. Writes `deployments/besu.json` (`chainId`, `registry`, `telemetry`, `deployer`, `blockNumber`, `sectorIds`, `minSnapshotIntervalSeconds`, `dayLengthSeconds`).
 5. Prints ready-to-paste lines for each laptop's `middleware/.env`: `RPC_URL` (laptop A `8546`, B and C `8545`), `CONTRACT_ADDRESS`, `TELEMETRY_CONTRACT_ADDRESS`, `SECTOR_ID` and a `PRIVATE_KEY` placeholder.
 
-Copy the address lines into each laptop's `middleware/.env` (the remaining aggregator settings are in `../middleware/README.md`). Hand each reporter private key to its laptop by a private channel and delete the copies.
+Copy the address lines into each laptop's `middleware/.env` (the remaining aggregator settings are in `../middleware/README.md`). Also set each laptop's `frontend/.env` `VITE_REGISTRY_ADDRESS` / `VITE_TELEMETRY_ADDRESS` to the same `registry` / `telemetry` values (see `../frontend/README.md`). Hand each reporter private key to its laptop by a private channel and delete the copies.
 
 > Do **not** run the deploy twice. A second run creates a second, empty set of contracts that nobody uses, and overwrites `deployments/besu.json` with their addresses. `deploy.js` also hard-codes the three sectors; a fourth sector needs `addSector` and `addReporter` from a Hardhat console (section 4).
+
+**Telemetry-only redeploy** (ABI change, keep the same registry / sectors / reporters):
+
+```powershell
+npx hardhat run scripts/redeploy-telemetry.js --network besu
+```
+
+That overwrites the `telemetry` field in `deployments/besu.json` and prints the new address. On **every** laptop you must then update:
+
+1. `middleware/.env` → `TELEMETRY_CONTRACT_ADDRESS`
+2. `frontend/.env` → `VITE_TELEMETRY_ADDRESS`
+
+Restart each aggregator and each web dashboard afterward. If you update middleware but forget the frontend, remote sectors on the overview stay at **0 L/min** while MQTT on the local laptop still looks healthy.
 
 ---
 
@@ -313,7 +326,7 @@ All flows and volumes are scaled **x100** (`500` = 5.00 L/min, `500000` = 5000 L
 - `test/registry.test.js` (26): ownership and owner-only functions, reporter binding (several per sector, wrong sector, removal), `deltaQ` recomputed and the passed `deltaQ` and quota ignored, leak and quota closures (a ΔQ equal to the threshold does not close, leak precedence, a single alert per closure, a later update keeps the original cause and never reopens), `resetSector`, rollover (same-day revert, quota closure reopens, leak closure stays), argument validation, ownership transfer, the day clock (`dayLengthSeconds`, zero day length rejected, `advanceDay`, `dayOffsetSeconds`), and a check that the bytecode contains no PUSH0.
 - `test/telemetry.test.js` (6): recording an average snapshot, recording a point reading (no `TooSoon`, leaves `latestSnapshot` unchanged), `TooSoon` on snapshots, the 50000 cap for snapshot and reading, a reporter of another sector rejected, and `setMinInterval` owner-only.
 
-If you change a contract, update the human-readable ABIs that copy its functions: `middleware/aggregator.js`, `middleware/owner-reset.js`, `middleware/diagnose-snapshot.js`, `scripts/admin/common.js`, the inline ABIs in `scripts/admin/read-history.js`, `chain-query.js`, `check-rollover.js` and `add-reporter.js`, and `frontend/apps/web/src/lib/abis.ts`. Then redeploy and refresh the addresses everywhere.
+If you change a contract, update the human-readable ABIs that copy its functions: `middleware/aggregator.js`, `middleware/owner-reset.js`, `middleware/diagnose-snapshot.js`, `scripts/admin/common.js`, the inline ABIs in `scripts/admin/read-history.js`, `chain-query.js`, `check-rollover.js` and `add-reporter.js`, and `frontend/apps/web/src/lib/abis.ts`. Then redeploy and refresh the addresses everywhere — including **`frontend/.env` `VITE_*_ADDRESS` on each laptop**, not only `middleware/.env`.
 
 ---
 
