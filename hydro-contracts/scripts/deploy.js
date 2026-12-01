@@ -26,7 +26,7 @@ async function main() {
     Sector_B: litersToScaled("INITIAL_QUOTA_LITERS_B"),
     Sector_C: litersToScaled("INITIAL_QUOTA_LITERS_C"),
   };
-  const minInterval = BigInt(process.env.MIN_SNAPSHOT_INTERVAL_SECONDS || "210");
+  const minInterval = BigInt(process.env.MIN_SNAPSHOT_INTERVAL_SECONDS || "100");
   const dayLength = BigInt(process.env.DAY_LENGTH_SECONDS || "600");
   if (dayLength <= 0n) throw new Error("DAY_LENGTH_SECONDS must be greater than 0.");
 

@@ -98,6 +98,15 @@ async function handleReset(sector) {
       );
       return;
     }
+
+    // Aggregator writes a pre-open zero marker on the same OPEN_VALVE. Wait for that
+    // updateSectorState (lastUpdated moves forward, flows 0) so the chart gets 0──0 then reset.
+    const requestedAt = Math.floor(Date.now() / 1000);
+    const ready = await waitForPreOpenZero(tag, idBytes, requestedAt);
+    if (!ready) {
+      console.warn(`${tag} Pre-open zero marker not seen in time; resetting anyway.`);
+    }
+
     const tx = await registry.resetSector(idBytes, LEGACY);
     console.log(`${tag} resetSector submitted ${tx.hash}`);
     const receipt = await tx.wait(1, 60000);
@@ -111,6 +120,30 @@ async function handleReset(sector) {
   } finally {
     pending.delete(sector.id);
   }
+}
+
+/** Wait until the reporter lands a zero reading after this OPEN_VALVE (lastUpdated >= requestedAt). */
+async function waitForPreOpenZero(tag, idBytes, requestedAt) {
+  const deadline = Date.now() + 60000;
+  while (Date.now() < deadline) {
+    try {
+      const s = await registry.sectorRegistry(idBytes);
+      const updated = Number(s.lastUpdated);
+      if (
+        s.isValveClosed &&
+        s.upstreamFlowRate === 0n &&
+        s.downstreamFlowRate === 0n &&
+        updated >= requestedAt - 2
+      ) {
+        console.log(`${tag} Pre-open zero marker seen (lastUpdated=${updated}).`);
+        return true;
+      }
+    } catch (err) {
+      console.error(`${tag} Wait read failed:`, err.shortMessage || err.message || err);
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  return false;
 }
 
 function watch(sector) {

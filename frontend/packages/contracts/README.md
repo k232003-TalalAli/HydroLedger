@@ -1,3 +1,3 @@
 # @hydroledger/contracts
 
-Hardhat project: HydroLedger.sol, tests, deploy scripts, TypeChain. Implemented in Phase 2.
+Placeholder package. The live Hardhat project and Solidity sources are in the repo-root [`hydro-contracts/`](../../../hydro-contracts/) folder (`WaterQuotaRegistry`, `WaterTelemetryLog`, deploy and admin scripts).

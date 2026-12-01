@@ -66,7 +66,7 @@ export function IntegrityPanel({
       ) : (
         <p className="text-sm text-text-2">
           {chainConnected
-            ? 'No telemetry snapshots for this sector yet (leak closes valve on registry; snapshots are periodic ~4 min).'
+            ? 'No telemetry snapshots for this sector yet (leak closes valve on registry; averages every ~2 min).'
             : 'No telemetry snapshots yet (RPC not connected).'}
         </p>
       )}

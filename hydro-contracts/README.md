@@ -5,7 +5,7 @@ Hardhat project for the two smart contracts that give the water network a tamper
 |Contract|Purpose|
 |:--|:--|
 |`WaterQuotaRegistry`|Per-sector state, alerts (`SectorAlert`), quotas, leak threshold, the quota-day clock, roles (one owner, reporter wallets bound to one sector each).|
-|`WaterTelemetryLog`|The latest snapshot per sector (the aggregator sends a 4-minute average) plus a counter. History lives in events. It reads reporters and the owner from the registry. Not connected to valve logic.|
+|`WaterTelemetryLog`|Window **averages** (`SnapshotRecorded` / `latestSnapshot`) and point **readings** for graphs (`ReadingRecorded`). History lives in events. It reads reporters and the owner from the registry. Not connected to valve logic.|
 
 A smart contract cannot talk to MQTT or to a valve. The **aggregator closes the valve physically**; the contract re-checks the thresholds on-chain, sets `isValveClosed` and emits `SectorAlert`, which is the audit record. **Closing a valve never waits for the chain. Reopening does.**
 
@@ -18,7 +18,7 @@ You use Hardhat only on **laptop A** (compile, test, deploy, owner admin). The a
 ```text
 hydro-contracts/
   contracts/WaterQuotaRegistry.sol    contracts/WaterTelemetryLog.sol
-  test/registry.test.js (26 tests)    test/telemetry.test.js (5 tests)
+  test/registry.test.js (26 tests)    test/telemetry.test.js (6 tests)
   scripts/make-wallets.js             scripts/deploy.js
   scripts/admin/common.js             shared loader and ABIs for the admin scripts
   scripts/admin/read-sector.js        scripts/admin/read-history.js      scripts/admin/check-rollover.js   (read only)
@@ -76,7 +76,7 @@ Edit `.env`: put the **owner** key in `OWNER_PRIVATE_KEY` and the three reporter
 |`RPC_URL`|`http://127.0.0.1:8545`|Laptop A's node1 is fine for deploy and admin. (The Sector_A aggregator uses `8546` instead, but that is `middleware/.env`, not this file)|
 |`REPORTER_ADDRESS_A/B/C`|none (required)|Addresses, not keys. `deploy.js` stops if one is not a valid address|
 |`INITIAL_QUOTA_LITERS_A/B/C`|`5000`|Litres per day. `deploy.js` stores it scaled x100|
-|`MIN_SNAPSHOT_INTERVAL_SECONDS`|`210`|Minimum gap between two snapshots of one sector. Stays just under the aggregator's 4-minute period|
+|`MIN_SNAPSHOT_INTERVAL_SECONDS`|`100`|Minimum gap between two snapshot **windows** of one sector. Stays just under the aggregator's 2-minute period|
 |`DAY_LENGTH_SECONDS`|`600`|One quota day lasts this long (a day passes every 10 minutes). **Fixed at deploy**; must be greater than 0|
 |`CONTRACT_ADDRESS`, `TELEMETRY_CONTRACT_ADDRESS`|none|Optional. Only for a laptop that reads and has no `deployments/besu.json`. Same names as the aggregator's `.env`|
 
@@ -258,8 +258,8 @@ A valve reopening is either the owner's `resetSector` (`SECTOR_RESET`) or a `Dai
 |:--|:--|
 |`alert`|any `SectorAlert` (leak or quota). `anomaly` is only `ANOMALY_DETECTED`, `quota` only `QUOTA_EXCEEDED`|
 |`normal`|routine data: every `snapshot` plus every `reading`|
-|`snapshot`|the 4-minute telemetry snapshot (`SnapshotRecorded`)|
-|`reading`|a report from the aggregator that raised no alert (the valve was already closed on-chain, so the contract stored it and stayed quiet)|
+|`snapshot`|the 2-minute window average (`SnapshotRecorded`)|
+|`reading`|a graph point sample (`ReadingRecorded`), or an `updateSectorState` that raised no alert (e.g. valve already closed / zero marker)|
 |`rollover`|`DailyRollover`, with or without a valve reopening|
 |`reset`|the owner's `SectorReset`|
 |`reopen`|any valve reopening: a `reset`, or a `rollover` that reopened the valve|
@@ -299,18 +299,19 @@ A block that holds events of several types shows up under each of them.
 **`WaterTelemetryLog`**
 
 - Constructor `(registry, minIntervalSeconds)`. Reporters and the owner come from the registry, so a reporter key works for both contracts.
-- `recordSnapshot(sectorId, up, down, deltaQ, volume)`: the caller must be bound to `sectorId` in the registry (`NotSectorReporter`), at least `minIntervalSeconds` must have passed since that sector's previous snapshot (`TooSoon`), and `up`, `down` and `deltaQ` must each be `<= 50000` (500 L/min, `FlowOutOfRange`). The volume has no cap.
-- It stores only `latestSnapshot[sectorId]` and increments `snapshotCount[sectorId]`; every snapshot is emitted as `SnapshotRecorded`, and that event stream is the history.
+- `recordSnapshot(...)`: window average; TooSoon via `lastWriteAt`; emits `SnapshotRecorded`; updates `latestSnapshot`.
+- `recordReading(..., sampleTs)`: point sample for graphs / alert-story end; no TooSoon; emits `ReadingRecorded`.
+- Flow charts use `ReadingRecorded` (and breach details), not averages.
 - `setMinInterval(v)`: registry owner only (`NotRegistryOwner`).
 
 All flows and volumes are scaled **x100** (`500` = 5.00 L/min, `500000` = 5000 L).
 
 ## 5.1 Tests
 
-`npx hardhat test` runs 31 cases on the in-process Hardhat network (no chain and no key needed).
+`npx hardhat test` runs 32 cases on the in-process Hardhat network (no chain and no key needed).
 
 - `test/registry.test.js` (26): ownership and owner-only functions, reporter binding (several per sector, wrong sector, removal), `deltaQ` recomputed and the passed `deltaQ` and quota ignored, leak and quota closures (a ΔQ equal to the threshold does not close, leak precedence, a single alert per closure, a later update keeps the original cause and never reopens), `resetSector`, rollover (same-day revert, quota closure reopens, leak closure stays), argument validation, ownership transfer, the day clock (`dayLengthSeconds`, zero day length rejected, `advanceDay`, `dayOffsetSeconds`), and a check that the bytecode contains no PUSH0.
-- `test/telemetry.test.js` (5): recording a snapshot, `TooSoon`, the 50000 cap with a large volume accepted, a reporter of another sector rejected, and `setMinInterval` owner-only.
+- `test/telemetry.test.js` (6): recording an average snapshot, recording a point reading (no `TooSoon`, leaves `latestSnapshot` unchanged), `TooSoon` on snapshots, the 50000 cap for snapshot and reading, a reporter of another sector rejected, and `setMinInterval` owner-only.
 
 If you change a contract, update the human-readable ABIs that copy its functions: `middleware/aggregator.js`, `middleware/owner-reset.js`, `middleware/diagnose-snapshot.js`, `scripts/admin/common.js`, the inline ABIs in `scripts/admin/read-history.js`, `chain-query.js`, `check-rollover.js` and `add-reporter.js`, and `frontend/apps/web/src/lib/abis.ts`. Then redeploy and refresh the addresses everywhere.
 
@@ -330,5 +331,5 @@ These cannot be proven without the real Besu chain. Re-check them after a chain 
 2. **Hardhat deploy over `gasPrice: 0`.** `deploy.js` must finish on Besu without "insufficient funds" or "gas price below minimum".
 3. **Contract creation fits Besu's limits.** The contract is small; the genesis gas limit is huge, so this is expected to pass.
 4. **Hardhat's automatic gas estimate works on Besu** (`eth_estimateGas` for a zero-gas-price call).
-5. **`block.timestamp` runs close to wall-clock time.** QBFT with `emptyblockperiodseconds: 3600` can leave the latest block up to an hour old, but the next mined block gets a fresh timestamp. Confirm that `DailyRollover` and the `TooSoon` check (210 s minimum gap, against a 4-minute snapshot period) behave on the real chain.
+5. **`block.timestamp` runs close to wall-clock time.** QBFT with `emptyblockperiodseconds: 3600` can leave the latest block up to an hour old, but the next mined block gets a fresh timestamp. Confirm that `DailyRollover` and the `TooSoon` check (100 s minimum gap, against a 2-minute snapshot period) behave on the real chain.
 6. **Custom errors decode** in the aggregator logs (`TooSoon`, `ReporterSectorMismatch`) through Besu's revert reasons. `check-rollover.js` and `middleware/diagnose-snapshot.js` can name the revert when the log does not.

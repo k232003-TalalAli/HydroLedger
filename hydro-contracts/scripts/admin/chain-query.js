@@ -48,12 +48,13 @@ const REGISTRY_ABI = [
 ];
 const TELEMETRY_ABI = [
   "event SnapshotRecorded(bytes32 indexed sectorId, uint256 upstreamFlowRate, uint256 downstreamFlowRate, uint256 deltaQ, uint256 dailyVolumeUsed, uint256 timestamp)",
+  "event ReadingRecorded(bytes32 indexed sectorId, uint256 upstreamFlowRate, uint256 downstreamFlowRate, uint256 deltaQ, uint256 dailyVolumeUsed, uint256 timestamp)",
 ];
 
 /**
  * Block types (a block can hold events of several kinds, so it can match several types).
  *   alert    a SectorAlert (leak or quota)         anomaly / quota: only that kind of alert
- *   snapshot the 4-minute telemetry snapshot       reading: a report that raised no alert
+ *   snapshot 2-minute window average               reading: ReadingRecorded, or a no-alert updateSectorState
  *   normal   snapshot + reading (routine data)     rollover: a new quota day for a sector
  *   reset    owner reset (valve reopened)          reopen: any valve reopening (reset, or a rollover that reopened it)
  *   admin    sector/reporter/quota/threshold/day changes
@@ -70,7 +71,7 @@ const TYPE_TESTS = {
   reopen: (r) => r.reopens === true,
   admin: (r) => r.kind === "admin",
 };
-const TYPES_NEEDING_TX_SCAN = new Set(["normal", "reading"]); // "reading" has no event, so it needs the transactions
+const TYPES_NEEDING_TX_SCAN = new Set(["normal", "reading"]); // also pick up no-alert updateSectorState txs (zero markers)
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -226,6 +227,20 @@ function recordFromEvent(ev, l) {
           downstreamLpm: num(a.downstreamFlowRate),
           deltaQLpm: num(a.deltaQ),
           dailyVolumeUsedL: num(a.dailyVolumeUsed),
+          note: "window average (not plotted on flow charts)",
+        },
+      };
+    case "ReadingRecorded":
+      return {
+        ...rec,
+        kind: "reading",
+        reason: "READING_REPORTED",
+        sampleTs: Number(a.timestamp), // reporter sample time (graph x-axis)
+        details: {
+          upstreamLpm: num(a.upstreamFlowRate),
+          downstreamLpm: num(a.downstreamFlowRate),
+          deltaQLpm: num(a.deltaQ),
+          dailyVolumeUsedL: num(a.dailyVolumeUsed),
         },
       };
     case "DailyRollover":
@@ -288,10 +303,43 @@ async function loadLogs(ctx) {
     }
   }
   ctx.logRecords.sort(cmp);
+  await enrichAlertDetails(ctx);
   for (const r of ctx.logRecords) {
     if (!r.reopens || !r.sectorId) continue;
     if (!ctx.reopens.has(r.sectorId)) ctx.reopens.set(r.sectorId, []);
     ctx.reopens.get(r.sectorId).push(r);
+  }
+}
+
+/**
+ * SectorAlert has no flow fields. The same transaction called updateSectorState with the
+ * measured rates — attach those so date/alert graphs can plot the leak (ΔQ), not only snapshots.
+ */
+async function enrichAlertDetails(ctx) {
+  const alerts = ctx.logRecords.filter((r) => r.kind === "alert" && r.txHash);
+  for (let i = 0; i < alerts.length; i += SCAN_BATCH) {
+    const chunk = alerts.slice(i, i + SCAN_BATCH);
+    const txs = await Promise.all(chunk.map((r) => ctx.provider.getTransaction(r.txHash)));
+    for (let k = 0; k < chunk.length; k++) {
+      const tx = txs[k];
+      if (!tx || !tx.data) continue;
+      let parsed;
+      try {
+        parsed = ctx.regIface.parseTransaction({ data: tx.data });
+      } catch {
+        continue;
+      }
+      if (!parsed || parsed.name !== "updateSectorState") continue;
+      const up = parsed.args[1];
+      const down = parsed.args[2];
+      chunk[k].details = {
+        upstreamLpm: num(up),
+        downstreamLpm: num(down),
+        // Match the contract: store recomputed ΔQ, not the ignored calldata field.
+        deltaQLpm: num(up > down ? up - down : 0n),
+        dailyVolumeUsedL: num(parsed.args[4]),
+      };
+    }
   }
 }
 
@@ -381,19 +429,19 @@ function findResolver(ctx, alert) {
 }
 
 function toPublic(ctx, r) {
-  const ts = ctx.times.get(r.block);
+  const ts = r.sampleTs != null ? r.sampleTs : ctx.times.get(r.block);
   const out = {
     id: `${r.txHash}-${r.logIndex}`,
     reason: r.reason,
     severity: r.kind === "alert" ? SEVERITY[r.reason] || "info" : "info",
     title: `${r.reason} · ${r.sectorId || "All sectors"}`,
     sectorId: r.sectorId,
-    detectedAt: ts === undefined ? null : new Date(ts * 1000).toISOString(),
+    detectedAt: ts === undefined || ts === null ? null : new Date(Number(ts) * 1000).toISOString(),
     status: r.kind === "alert" ? (findResolver(ctx, r) ? "resolved" : "active") : "recorded",
     txHash: r.txHash,
     blockNumber: r.block,
   };
-  if (r.kind !== "alert") out.details = r.details;
+  if (r.details) out.details = r.details;
   return out;
 }
 
@@ -459,25 +507,41 @@ async function blocksInWindow(ctx, fromMs, toMs, sector, label) {
   };
 }
 
-/** 3) The story of one alert: from the snapshot it sits in, to the first normal block after the valve reopened. */
+/** True when a normal reading/snapshot is a valve-closed zero marker (not recovered flow). */
+function isZeroFlow(r) {
+  const d = r && r.details;
+  if (!d) return false;
+  return Number(d.upstreamLpm) === 0 && Number(d.downstreamLpm) === 0;
+}
+
+/** 3) Alert story: from the last reading/snapshot before the alert, to the next non-zero reading after reopen. */
 async function alertStory(ctx, block, sector) {
   const alert = pickAlert(ctx, block, sector);
   const mine = ctx.logRecords.filter((r) => r.sectorId === alert.sectorId);
-  const start = mine.filter((r) => r.kind === "snapshot" && cmp(r, alert) <= 0).pop() || mine[0];
+  const start =
+    mine.filter((r) => r.kind === "reading" && cmp(r, alert) <= 0).pop() ||
+    mine.filter((r) => r.kind === "snapshot" && cmp(r, alert) <= 0).pop() ||
+    mine[0];
   const resolver = findResolver(ctx, alert);
 
-  // Readings only live in transactions. Scan far enough to find the first normal block after the reopening.
+  // Include through the next post-reset window reading (and any updateSectorState zeros).
   let scanTo = ctx.latest;
   if (resolver) {
+    const nextReading = mine.find((r) => r.kind === "reading" && cmp(r, resolver) > 0 && !isZeroFlow(r));
     const nextSnap = mine.find((r) => r.kind === "snapshot" && cmp(r, resolver) > 0);
-    if (nextSnap) scanTo = nextSnap.block;
+    if (nextReading) scanTo = nextReading.block;
+    else if (nextSnap) scanTo = nextSnap.block;
   }
   const readings = (await scanBlocks(ctx, start.block, scanTo)).filter((r) => r.sectorId === alert.sectorId);
   const timeline = [...mine, ...readings].sort(cmp);
 
   let end;
   if (resolver) {
-    end = timeline.find((r) => cmp(r, resolver) > 0 && TYPE_TESTS.normal(r)) || resolver;
+    // Story ends on the next graph reading after reopen (window-last / live), not the average snapshot.
+    end =
+      timeline.find((r) => cmp(r, resolver) > 0 && r.kind === "reading" && !isZeroFlow(r)) ||
+      timeline.find((r) => cmp(r, resolver) > 0 && r.kind === "reading") ||
+      resolver;
   } else {
     end = timeline[timeline.length - 1]; // still open: everything up to now
   }

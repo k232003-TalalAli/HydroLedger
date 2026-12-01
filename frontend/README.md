@@ -15,7 +15,7 @@ copy .env.example .env
 Edit `.env` for your laptop:
 
 - `VITE_LOCAL_SECTOR_ID` — `Sector_A`, `Sector_B`, or `Sector_C`
-- `` /contract addresses — match your local Besu deploy
+- `VITE_REGISTRY_ADDRESS` / `VITE_TELEMETRY_ADDRESS` — match `hydro-contracts/deployments/besu.json`
 - `VITE_RELAY_URL=http://127.0.0.1:4000` — wallet auth relay **and** Ledger chain-query API
 
 Then:

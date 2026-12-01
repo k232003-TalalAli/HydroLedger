@@ -41,7 +41,7 @@ The network has one **upstream** inlet (`Upstream_Master`) feeding three **secto
    * **Leak check (mass balance):** `ΔQ = upstream − Σ downstream`. If `ΔQ` stays above the leak threshold, water is escaping.
    * **Quota check:** the litres that passed through the sector today versus the sector's daily quota.
 3. On a confirmed breach the aggregator **publishes `CLOSE_VALVE` on MQTT first**, and only afterwards writes the incident to the **WaterQuotaRegistry** smart contract on the private chain.
-4. Every 4 minutes it also writes an averaged **telemetry snapshot** to the **WaterTelemetryLog** contract. Once per quota "day" (10 minutes in the demo) it rolls the quota day over on-chain.
+4. Every 2 minutes it writes a window **average** snapshot and a separate **last-tick reading** to the **WaterTelemetryLog** contract (charts use the readings). Once per quota "day" (10 minutes in the demo) it rolls the quota day over on-chain.
 5. Reopening after a leak is a deliberate human act: the contract **owner** resets the sector on-chain, and the aggregator then reopens the valve.
 6. A **React dashboard** reads the chain (every second) and the local MQTT stream to show live state, alerts, quotas and the ledger.
 
@@ -58,14 +58,14 @@ Everything runs on three laptops connected by **Tailscale**. Gas is free, so wal
 | --- | --- |
 | Chain | Hyperledger Besu private network, **QBFT** consensus, **chain ID 1338**, 4 validators, 2 s block period, hourly empty blocks, zero gas price |
 | EVM | `london` (no PUSH0). Solidity `0.8.24`, optimizer on (200 runs), no OpenZeppelin |
-| Contracts | `WaterQuotaRegistry` (state, alerts, quotas, roles) and `WaterTelemetryLog` (periodic snapshots) |
-| Deployed addresses (current) | Registry `0xADc48A06940CB4F9066d66891170BE573b47453B`, Telemetry `0x597aa018401944D9D36Eca15d1ae5b5a532ABe04` (source of truth: `hydro-contracts/deployments/besu.json`; they change on redeploy) |
+| Contracts | `WaterQuotaRegistry` (state, alerts, quotas, roles) and `WaterTelemetryLog` (window averages + point readings) |
+| Deployed addresses (current) | Registry `0xADc48A06940CB4F9066d66891170BE573b47453B`, Telemetry `0x9Ce5460C7A51548757a0A42BCCd19c998C27188B` (source of truth: `hydro-contracts/deployments/besu.json`; they change on redeploy) |
 | Sectors | `Sector_A`, `Sector_B`, `Sector_C`; on-chain id is `ethers.encodeBytes32String("Sector_B")` |
 | Scaling | Every flow and volume on-chain is an integer **×100**: `5.0 L/min = 500`, `5000 L = 500000` |
 | Leak threshold | `5.0 L/min` (`leakThreshold = 500` on-chain), compared with strictly greater than |
 | Daily quota | `5000 L` per sector (set on-chain at deploy) |
 | Quota "day" | `600 s` (a new day every 10 minutes, wall-clock aligned), fixed at deploy |
-| Snapshot cadence | aggregator every 4 min; contract minimum gap 210 s |
+| Snapshot cadence | aggregator every 2 min (average + last reading); contract minimum gap between averages 100 s |
 | MQTT topics | `sensor/flow` (readings in), `actuation/valve` (valve commands) |
 | MQTT reasons | `ANOMALY_DETECTED` (leak), `QUOTA_EXCEEDED`, `OWNER_RESET`, `DAILY_ROLLOVER` |
 | Languages / runtimes | Node.js (aggregator, scripts; v18+ backend, v20+ frontend), Solidity, TypeScript/React (frontend) |
@@ -153,7 +153,7 @@ HydroLedger/
 │
 ├── hydro-contracts/           <- Hardhat project, used on laptop A only
 │   ├── contracts/             WaterQuotaRegistry.sol, WaterTelemetryLog.sol
-│   ├── test/                  registry.test.js (26), telemetry.test.js (5)
+│   ├── test/                  registry.test.js (26), telemetry.test.js (6)
 │   ├── scripts/               deploy.js, make-wallets.js, admin/*.js (owner + read-only tools)
 │   ├── deployments/besu.json  addresses + sector ids written by deploy.js (no secrets)
 │   ├── hardhat.config.js, .env.example, .env (secret), wallets.local.json (secret)
@@ -226,7 +226,7 @@ Rules that follow from this table:
 1. A sensor publishes `{"node_id":"Sector_B","flow_rate":20.0}` and `Upstream_Master` publishes its own reading to `sensor/flow` (Node-RED repeats both every 2 s).
 2. The aggregator validates and smooths each reading (EMA) and integrates **volume** from the upstream reading over real elapsed time.
 3. Every 2 s (`EVAL_INTERVAL_SEC`) it evaluates: `[TELEMETRY] Upstream=20.00 | Total Downstream=20.00 | DeltaQ=0.00 | Volume Used=... L`.
-4. Every 4 min it sends an averaged snapshot to `WaterTelemetryLog`.
+4. Every 2 min it sends a window average (`recordSnapshot`) and the window's last tick (`recordReading`) to `WaterTelemetryLog`.
 
 ### 6.2 Leak
 
@@ -257,7 +257,7 @@ The owner can force a new day immediately with `npm run advance-day` (calls `adv
 
 ### 6.5 Snapshots
 
-Every `SNAPSHOT_INTERVAL_MIN` (4) minutes the aggregator sends the **average** upstream, downstream and ΔQ of the window (only warm and fresh ticks) plus the current daily volume to `recordSnapshot`. The contract keeps only the **latest** snapshot per sector and a counter; the history is the stream of `SnapshotRecorded` events. A snapshot that is rejected or fails is **not retried**; the next interval simply sends a newer one. While a sector is locked the snapshot records 0 flow.
+Every `SNAPSHOT_INTERVAL_MIN` (2) minutes the aggregator sends a window **average** (`recordSnapshot` / `SnapshotRecorded`) and separately the window's **last tick** (`recordReading` / `ReadingRecorded`). Flow charts and alert stories use readings (plus breach details), not averages. When a node joins a live chain (`peers >= 2`, ≈ 3 of 4 validators), it also submits one immediate reading. While locked, window samples are forced to 0.
 
 ### 6.6 Reopening a valve (owner reset)
 
@@ -341,10 +341,13 @@ Custom errors: `NotOwner`, `ZeroAddress`, `ZeroSectorId`, `SectorAlreadyExists`,
 
 ### 8.2 `WaterTelemetryLog`
 
-Constructor `(registry, minIntervalSeconds)` (deploy default 210). It reads reporters and the owner **from the registry**, so a reporter key works for both contracts.
+Constructor `(registry, minIntervalSeconds)` (deploy default **100**). It reads reporters and the owner **from the registry**, so a reporter key works for both contracts.
 
-* `recordSnapshot(sectorId, up, down, deltaQ, volume)`: caller must be bound to `sectorId` in the registry (`NotSectorReporter`), at least `minIntervalSeconds` since that sector's previous snapshot (`TooSoon`), and `up`, `down`, `deltaQ` must be `<= 50000` (500 L/min, `FlowOutOfRange`). Stores `latestSnapshot[sectorId]`, increments `snapshotCount[sectorId]`, emits `SnapshotRecorded`.
-* `setMinInterval(v)`: registry owner only. The aggregator's `SNAPSHOT_INTERVAL_MIN` must stay above this value or snapshots are rejected with `TooSoon`.
+* `recordSnapshot(...)`: window **average**. TooSoon via `lastWriteAt`. Stores `latestSnapshot`, emits `SnapshotRecorded`.
+* `recordReading(..., sampleTs)`: point sample for **graphs** and alert-story end. No TooSoon. Emits `ReadingRecorded`. Also used once when a node joins a live mesh (`peers >= 2`).
+* `setMinInterval(v)`: registry owner only. Aggregator `SNAPSHOT_INTERVAL_MIN` must stay above this or average snapshots hit `TooSoon`.
+
+Flow charts skip `SNAPSHOT_RECORDED` and plot `READING_REPORTED` (plus breach details / zero markers).
 
 ### 8.3 Wallets and trust model
 
@@ -358,7 +361,7 @@ The aggregator deliberately holds only the low-privilege reporter key. The owner
 
 ### 8.4 Hardhat project
 
-`hardhat.config.js`: Solidity 0.8.24, `evmVersion: london`, optimizer 200 runs; networks `hardhat` (hardfork london, zero base fee) and `besu` (`RPC_URL`, chain 1338, accounts from `OWNER_PRIVATE_KEY`, `gasPrice 0`). `npx hardhat test` runs 31 cases (26 registry including a "no PUSH0 in bytecode" check, 5 telemetry); the first run downloads the compiler from `binaries.soliditylang.org`. `deploy.js` deploys the registry (day length), adds the three sectors with their quotas and reporters, deploys the telemetry log, writes `deployments/besu.json`, and prints ready-to-paste `.env` lines for each laptop. **Do not deploy twice** (it creates a second, unused set of contracts).
+`hardhat.config.js`: Solidity 0.8.24, `evmVersion: london`, optimizer 200 runs; networks `hardhat` (hardfork london, zero base fee) and `besu` (`RPC_URL`, chain 1338, accounts from `OWNER_PRIVATE_KEY`, `gasPrice 0`). `npx hardhat test` runs registry + telemetry suites (including a "no PUSH0 in bytecode" check); the first run downloads the compiler from `binaries.soliditylang.org`. `deploy.js` deploys the registry (day length), adds the three sectors with their quotas and reporters, deploys the telemetry log, writes `deployments/besu.json`, and prints ready-to-paste `.env` lines for each laptop. **Do not deploy twice** (it creates a second, unused set of contracts). To replace only telemetry after an ABI change: `npx hardhat run scripts/redeploy-telemetry.js --network besu`.
 
 ---
 
@@ -384,7 +387,7 @@ The aggregator deliberately holds only the low-privilege reporter key. The owner
 One provider, one wallet, one **serial queue** (a single in-order writer), legacy transactions (`type 0`, `gasPrice 0`), RPC timeout 20 s, confirmation timeout 60 s.
 
 * **Breach write** (`updateSectorState`): retried forever with backoff 5 s to 60 s until confirmed. A transaction still in the pool is waited for, never sent twice; a dropped one is resent with the same nonce. A revert (for example a removed reporter) is retried too so the owner can fix the cause. Failure never touches the lock.
-* **Rollover** (`rolloverQuotaDay`, gas limit 300000) and **snapshot** (`recordSnapshot`, gas limit 500000) use a fixed gas limit so the node does not pre-simulate against a possibly old block.
+* **Rollover** (`rolloverQuotaDay`, gas limit 300000) and telemetry writes (`recordSnapshot` / `recordReading`, gas limit 500000) use a fixed gas limit so the node does not pre-simulate against a possibly old block.
 * Payload scaling (`×100`) happens only in `scale()` going out and `fromChain()` coming back.
 
 ### 9.3 Chain poll (every `CHAIN_POLL_SEC` = 30 s, and at startup)
@@ -404,11 +407,11 @@ Any `OPEN_VALVE` on `actuation/valve` without the aggregator's own reasons clear
 ### 9.6 Helper processes
 
 * `owner-reset.js` (Laptop A only, section 10.3).
-* `diagnose-snapshot.js`: read-only. Uses the same `.env` and checks the telemetry contract is tied to the right registry, the reporter binding, snapshot timing (`TooSoon`), and dry-runs `recordSnapshot` without sending. Never prints the key.
+* `diagnose-snapshot.js`: read-only. Uses the same `.env` and checks the telemetry contract is tied to the right registry, the reporter binding, snapshot timing (`TooSoon`), and dry-runs `recordSnapshot` / `recordReading` without sending. Never prints the key.
 
 ### 9.7 Log tags
 
-`[CONFIG]` startup validation, `[MQTT]`, `[FILTERED]`, `[UNEXPECTED_NODE]`, `[WARMUP]`, `[TELEMETRY]` (per tick), `[SENSOR_STALE]`, `[ACTUATION]` (valve and zero-flow publishes), `[DAY]`, `[STATE]`, `[RESET]`, `[SNAPSHOT]`, `[DRY RUN]`, `[CHAIN]` (`Reporter 0x... via ...`, `Breach submitted/confirmed`, `Snapshot confirmed`, `Rollover confirmed`, `Owner reset observed`, poll and retry messages), `[ERROR]`.
+`[CONFIG]` startup validation, `[MQTT]`, `[FILTERED]`, `[UNEXPECTED_NODE]`, `[WARMUP]`, `[TELEMETRY]` (per tick), `[SENSOR_STALE]`, `[ACTUATION]` (valve and zero-flow publishes), `[DAY]`, `[STATE]`, `[RESET]`, `[SNAPSHOT]`, `[DRY RUN]`, `[CHAIN]` (`Reporter 0x... via ...`, `Breach submitted/confirmed`, `Snapshot (average) confirmed`, `Reading (window-last|live) confirmed`, `Quorum reachable/lost`, `Rollover confirmed`, `Owner reset observed`, poll and retry messages), `[ERROR]`.
 
 ---
 
@@ -448,7 +451,7 @@ A pnpm workspace in `frontend/` (Node 20+, pnpm 9). Stack: React 18, Vite 5, Typ
 
 * The **chain is authoritative** for valve state, close cause, quota, daily volume.
 * For the **local sector** (`VITE_LOCAL_SECTOR_ID`) live flows come from MQTT if fresh (< 15 s); the `Upstream_Master` message and the message whose `node_id` equals the local sector id are treated as upstream and downstream.
-* **Remote sectors** come from the chain only. The registry's flow fields change only on a breach, so for an open valve the latest **telemetry snapshot** is preferred; if it is older than 5 minutes the sector shows 0 and `stale`.
+* **Remote sectors** come from the chain only. The registry's flow fields change only on a breach write, so for an open valve the latest **telemetry snapshot average** is preferred for overview cards; if it is older than 5 minutes the sector shows 0 and `stale`. Ledger flow charts use `ReadingRecorded` points, not averages.
 * A closed valve always displays 0 flow.
 * Alerts are built from `SectorAlert` logs of the last 5000 blocks (newest 30); if a valve is closed but no log is found, a local placeholder alert is shown ("Pending on-chain").
 * **Open** and **Isolate** go through the relay (section 11.1). The UI waits for the chain to show the valve open and meanwhile shows "awaiting on-chain owner reset".
@@ -513,14 +516,14 @@ The frontend never writes to the chain. It reads with ethers using hand-copied A
 | `DAILY_QUOTA_LIMIT` | `5000` | Litres, fallback only (chain wins) |
 | `DAY_LENGTH_SECONDS`, `DAY_OFFSET_SECONDS` | `600`, `0` | Fallbacks only (chain wins); offset must be below the day length |
 | `EVAL_INTERVAL_SEC`, `STALE_AFTER_SEC`, `BREACH_CONSECUTIVE` | `2`, `10`, `2` | Evaluation tick, staleness, leak debounce |
-| `SNAPSHOT_INTERVAL_MIN` | `4` | Must stay above the contract's 210 s minimum |
+| `SNAPSHOT_INTERVAL_MIN` | `2` | Must stay above the contract's 100 s minimum |
 | `CHAIN_POLL_SEC` | `30` | How often chain config is re-read |
 | `STATE_DIR` | `./state` | State file folder (gitignored) |
 | `SECTOR_B_BROKER`, `SECTOR_C_BROKER` | tailnet IPs | Only for `owner-reset.js` on Laptop A |
 
 ### 12.2 `hydro-contracts/.env` (Laptop A; read-only scripts on B/C need only `RPC_URL`)
 
-`OWNER_PRIVATE_KEY`, `RPC_URL` (default `http://127.0.0.1:8545`), `REPORTER_ADDRESS_A/B/C` (addresses, not keys), `INITIAL_QUOTA_LITERS_A/B/C` (5000), `MIN_SNAPSHOT_INTERVAL_SECONDS` (210), `DAY_LENGTH_SECONDS` (600, fixed at deploy). A reading-only laptop without `deployments/besu.json` can instead set `CONTRACT_ADDRESS` and `TELEMETRY_CONTRACT_ADDRESS`.
+`OWNER_PRIVATE_KEY`, `RPC_URL` (default `http://127.0.0.1:8545`), `REPORTER_ADDRESS_A/B/C` (addresses, not keys), `INITIAL_QUOTA_LITERS_A/B/C` (5000), `MIN_SNAPSHOT_INTERVAL_SECONDS` (100), `DAY_LENGTH_SECONDS` (600, fixed at deploy). A reading-only laptop without `deployments/besu.json` can instead set `CONTRACT_ADDRESS` and `TELEMETRY_CONTRACT_ADDRESS`. To upgrade only telemetry after a snapshot ABI change: `npx hardhat run scripts/redeploy-telemetry.js --network besu`.
 
 ### 12.3 `blockchain/besu-setup/.env`
 
@@ -584,7 +587,7 @@ Node-RED must already have this laptop's flow deployed (section 10.2 and `Instru
 
 **Quick health checks:** `node chain.js status` (blocks match across laptops, peers ≥ 1, 4 validators); aggregator log shows `[CHAIN] Reporter 0x... via ...` matching the laptop's reporter and **no** `using .env fallback` line; `read-history.js` shows each sector with at least one snapshot and one new-quota-day entry.
 
-**Testing:** contracts `npx hardhat test` (31 cases). Frontend `pnpm test`, `pnpm typecheck`, `pnpm lint`. The aggregator has no automated tests; use the dry-run procedure in `middleware/README.md`.
+**Testing:** contracts `npx hardhat test` (32 cases). Frontend `pnpm test`, `pnpm typecheck`, `pnpm lint`. The aggregator has no automated tests; use the dry-run procedure in `middleware/README.md`.
 
 ---
 
@@ -657,7 +660,7 @@ These were found by reading the code and files in this repository. None are hidd
 | SIWE | Sign-In with Ethereum. MetaMask signs a login message; the relay checks it and issues a JWT |
 | Relay | `relay/` on port 4000: nonce, login, JWT, and the signed valve envelope |
 | Valve gateway | `valve-gateway/`: checks that envelope, then publishes `actuation/valve` on the local broker |
-| Snapshot | A 4-minute averaged telemetry record in `WaterTelemetryLog` |
+| Snapshot | A 2-minute **averaged** window in `WaterTelemetryLog` (`SnapshotRecorded`). Charts use separate **readings** (`ReadingRecorded`) instead |
 | Rollover | Starting a new quota day for a sector (`rolloverQuotaDay`) |
 | Bootnode | `hydro-node1`, the peer other nodes use to find the network |
 | QBFT | Besu's Byzantine-fault-tolerant proof-of-authority consensus |

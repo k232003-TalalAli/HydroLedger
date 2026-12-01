@@ -55,6 +55,9 @@ export function extractSectorHistory(result: unknown): SectorHistorySeries[] {
       bucket.alerts.push({ ts: detectedAt, reason });
     }
 
+    // Flow charts use point samples (readings + breach details), not window averages.
+    if (reason === 'SNAPSHOT_RECORDED') continue;
+
     const details = isRecord(ev.details) ? ev.details : null;
     if (!details) continue;
     const upstream = asNumber(details.upstreamLpm);

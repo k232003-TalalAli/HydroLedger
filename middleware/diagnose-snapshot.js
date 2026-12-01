@@ -1,8 +1,8 @@
 /**
- * Explains why recordSnapshot reverts for THIS laptop's aggregator.
+ * Explains why recordSnapshot / recordReading fail for THIS laptop's aggregator.
  * Read only: sends no transaction, and never prints the private key.
  *
- * Usage (from middleware, same folder and .env as aggregator.js):
+ * Usage (from middleware):
  *   node diagnose-snapshot.js
  */
 const dotenv = require("dotenv");
@@ -16,7 +16,13 @@ const registryAddr = process.env.CONTRACT_ADDRESS;
 const telemetryAddr = process.env.TELEMETRY_CONTRACT_ADDRESS;
 const sector = process.env.SECTOR_ID;
 
-for (const [name, v] of Object.entries({ RPC_URL: rpc, PRIVATE_KEY: key, CONTRACT_ADDRESS: registryAddr, TELEMETRY_CONTRACT_ADDRESS: telemetryAddr, SECTOR_ID: sector })) {
+for (const [name, v] of Object.entries({
+  RPC_URL: rpc,
+  PRIVATE_KEY: key,
+  CONTRACT_ADDRESS: registryAddr,
+  TELEMETRY_CONTRACT_ADDRESS: telemetryAddr,
+  SECTOR_ID: sector,
+})) {
   if (!v) {
     console.error(`${name} is missing from middleware/.env`);
     process.exit(1);
@@ -24,8 +30,9 @@ for (const [name, v] of Object.entries({ RPC_URL: rpc, PRIVATE_KEY: key, CONTRAC
 }
 
 const provider = new ethers.JsonRpcProvider(rpc, 1338, { staticNetwork: true });
-const reporter = new ethers.Wallet(key).address; // the address only, computed locally
+const reporter = new ethers.Wallet(key).address;
 const sectorId = ethers.encodeBytes32String(sector);
+const nowTs = Math.floor(Date.now() / 1000);
 
 const telemetry = new ethers.Contract(
   telemetryAddr,
@@ -33,13 +40,14 @@ const telemetry = new ethers.Contract(
     "function registry() view returns (address)",
     "function minIntervalSeconds() view returns (uint256)",
     "function latestSnapshot(bytes32) view returns (uint256 up, uint256 down, uint256 dq, uint256 volume, uint256 timestamp)",
+    "function lastWriteAt(bytes32) view returns (uint256)",
     "function snapshotCount(bytes32) view returns (uint256)",
+    "function readingCount(bytes32) view returns (uint256)",
     "function recordSnapshot(bytes32 sectorId, uint256 up, uint256 down, uint256 dq, uint256 volume)",
-    "error ZeroRegistry()",
+    "function recordReading(bytes32 sectorId, uint256 up, uint256 down, uint256 dq, uint256 volume, uint256 sampleTs)",
     "error NotSectorReporter()",
     "error TooSoon()",
     "error FlowOutOfRange()",
-    "error NotRegistryOwner()",
   ],
   provider
 );
@@ -52,79 +60,79 @@ async function main() {
   console.log(`Node:      ${rpc}`);
   console.log(`Sector:    ${sector}`);
   console.log(`Reporter:  ${reporter}`);
-  console.log(`Registry:  ${registryAddr}`);
   console.log(`Telemetry: ${telemetryAddr}\n`);
 
-  const latest = await provider.getBlock("latest");
-  console.log(`Chain head: block ${latest.number}, time ${fmt(latest.timestamp)} (this laptop's clock: ${fmt(Date.now() / 1000)})\n`);
-
-  // 1. Is the telemetry contract the one that belongs to this registry?
-  console.log("1. Telemetry contract and registry");
   const code = await provider.getCode(telemetryAddr);
   if (code === "0x") {
-    bad("There is no contract at TELEMETRY_CONTRACT_ADDRESS. The address is wrong, or this node is not synced yet.");
+    bad("No contract at TELEMETRY_CONTRACT_ADDRESS.");
     return;
   }
+
   const usedRegistry = await telemetry.registry();
-  if (usedRegistry.toLowerCase() === registryAddr.toLowerCase()) {
-    ok("The telemetry contract uses the same registry as CONTRACT_ADDRESS.");
-  } else {
-    bad(`The telemetry contract reads reporters from ${usedRegistry}, but CONTRACT_ADDRESS is ${registryAddr}.`);
-    console.log("        -> TELEMETRY_CONTRACT_ADDRESS is from a different deployment. Copy both addresses from deployments/besu.json.");
-  }
+  if (usedRegistry.toLowerCase() === registryAddr.toLowerCase()) ok("Telemetry tied to CONTRACT_ADDRESS.");
+  else bad(`Telemetry registry ${usedRegistry} != ${registryAddr}`);
 
-  // 2. Is this reporter bound to this sector?
-  console.log("\n2. Reporter binding");
-  const registry = new ethers.Contract(usedRegistry, ["function reporterSector(address) view returns (bytes32)"], provider);
+  const registry = new ethers.Contract(
+    usedRegistry,
+    ["function reporterSector(address) view returns (bytes32)"],
+    provider
+  );
   const bound = await registry.reporterSector(reporter);
-  if (bound === ethers.ZeroHash) {
-    bad("This reporter address is not bound to any sector.");
-    console.log("        -> The owner (laptop A) must run: node scripts/admin/add-reporter.js " + sector + " " + reporter);
-  } else {
-    const name = ethers.decodeBytes32String(bound);
-    if (bound.toLowerCase() === sectorId.toLowerCase()) ok(`Bound to ${name}.`);
-    else {
-      bad(`Bound to ${name}, but SECTOR_ID is ${sector}.`);
-      console.log("        -> Fix SECTOR_ID and EXPECTED_DOWNSTREAM in .env, or use the key that belongs to this sector.");
-    }
-  }
+  if (bound === ethers.ZeroHash) bad("Reporter not bound.");
+  else ok(`Bound to ${ethers.decodeBytes32String(bound)}.`);
 
-  // 3. Is the minimum interval the problem?
-  console.log("\n3. Snapshot timing");
-  const [snap, count, minInterval] = await Promise.all([telemetry.latestSnapshot(sectorId), telemetry.snapshotCount(sectorId), telemetry.minIntervalSeconds()]);
-  console.log(`  Snapshots on chain for ${sector}: ${count}`);
-  if (Number(snap.timestamp) === 0) {
-    ok("No snapshot yet, so the interval cannot be the problem.");
-  } else {
-    const nowTs = Math.floor(Date.now() / 1000);
-    const since = nowTs - Number(snap.timestamp);
-    console.log(`  Last snapshot: ${fmt(snap.timestamp)} (${since} s ago). Minimum gap on chain: ${minInterval} s.`);
-    if (since < Number(minInterval)) {
-      bad("A snapshot was recorded less than the minimum gap ago, so a new one reverts with TooSoon.");
-      console.log("        -> Usually two aggregators are writing for this sector, or it was restarted quickly. Check: Get-Process node");
-    } else {
-      ok("Enough time has passed since the last snapshot.");
-    }
-  }
+  const [count, readings, minInterval, lastWrite] = await Promise.all([
+    telemetry.snapshotCount(sectorId),
+    telemetry.readingCount(sectorId),
+    telemetry.minIntervalSeconds(),
+    telemetry.lastWriteAt(sectorId),
+  ]);
+  console.log(`\n  Snapshots (averages): ${count}`);
+  console.log(`  Readings (graph points): ${readings}`);
+  console.log(`  minIntervalSeconds: ${minInterval}`);
+  console.log(`  lastWriteAt: ${Number(lastWrite) ? fmt(lastWrite) : "never"}`);
 
-  // 4. Ask the chain directly.
-  console.log("\n4. Dry run of recordSnapshot from this reporter (no transaction is sent)");
+  console.log("\nDry run recordSnapshot:");
   try {
-    await provider.call({ from: reporter, to: telemetryAddr, data: telemetry.interface.encodeFunctionData("recordSnapshot", [sectorId, 2000, 2000, 0, 0]) });
-    ok("The call would succeed.");
+    await provider.call({
+      from: reporter,
+      to: telemetryAddr,
+      data: telemetry.interface.encodeFunctionData("recordSnapshot", [sectorId, 2000, 2000, 0, 0]),
+    });
+    ok("recordSnapshot would succeed.");
   } catch (err) {
-    let reason = "unknown error";
+    let reason = err.shortMessage || err.message;
     try {
       reason = telemetry.interface.parseError(err.data).name;
     } catch {
-      reason = err.shortMessage || err.message;
+      /* keep */
     }
-    bad(`The call reverts with: ${reason}`);
-    if (reason === "TooSoon") console.log("        (The dry run uses the chain's last block time, so this can be stricter than a real send.)");
+    bad(`recordSnapshot → ${reason}`);
+  }
+
+  console.log("\nDry run recordReading:");
+  try {
+    await provider.call({
+      from: reporter,
+      to: telemetryAddr,
+      data: telemetry.interface.encodeFunctionData("recordReading", [sectorId, 2000, 2000, 0, 0, nowTs]),
+    });
+    ok("recordReading would succeed.");
+  } catch (err) {
+    let reason = err.shortMessage || err.message;
+    try {
+      reason = telemetry.interface.parseError(err.data).name;
+    } catch {
+      /* keep */
+    }
+    bad(`recordReading → ${reason}`);
+    if (/recordReading|invalid|no matching/i.test(String(reason))) {
+      console.log("        -> Redeploy telemetry: npx hardhat run scripts/redeploy-telemetry.js --network besu");
+    }
   }
 }
 
 main().catch((err) => {
-  console.error("Could not complete the check:", err.shortMessage || err.message || err);
+  console.error(err.shortMessage || err.message || err);
   process.exit(1);
 });

@@ -1,6 +1,6 @@
 # MQTT Broker (`broker/`)
 
-**Eclipse Mosquitto 2.x**, one broker **per laptop**. It carries real-time sector telemetry (`sensor/flow`) and valve commands (`actuation/valve`). Each laptop (A, B, C) is a self-contained sector with its own broker, Node-RED, aggregator and dashboard bridge, so nothing is shared between laptops by default and sensor names only need to be unique within one laptop. System overview: [root README](https://claude.ai/README.md).
+**Eclipse Mosquitto 2.x**, one broker **per laptop**. It carries real-time sector telemetry (`sensor/flow`) and valve commands (`actuation/valve`). Each laptop (A, B, C) is a self-contained sector with its own broker, Node-RED, aggregator and dashboard bridge, so nothing is shared between laptops by default and sensor names only need to be unique within one laptop. System overview: [root README](../README.md).
 
 The only file here besides this README is `mosquitto.conf`.
 
@@ -26,7 +26,7 @@ allow_anonymous true
 
 That is loopback only: nothing outside the laptop can reach it and no firewall rule is needed.
 
-**Laptops B and C** must let Laptop A's `owner-reset.js` subscribe to their broker. Until that is done the automatic owner reset cannot see their "open valve" requests. The team's setup (see [`../Instructions.md`](https://claude.ai/Instructions.md), step 5a) is:
+**Laptops B and C** must let Laptop A's `owner-reset.js` subscribe to their broker. Until that is done the automatic owner reset cannot see their "open valve" requests. The team's setup (see [`../Instructions.md`](../Instructions.md), step 5a) is:
 
 1. In this laptop's `mosquitto.conf` change `listener 1883 127.0.0.1` to `listener 1883 0.0.0.0`.
 2. Allow the port **from the Tailscale range only** (Administrator PowerShell):

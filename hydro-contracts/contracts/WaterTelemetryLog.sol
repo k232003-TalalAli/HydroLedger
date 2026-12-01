@@ -7,9 +7,20 @@ interface IWaterQuotaRegistry {
 }
 
 /// @title WaterTelemetryLog
-/// @notice One latest snapshot per sector. Not connected to valve logic. History lives in events.
+/// @notice Average windows (`SnapshotRecorded`) plus point samples (`ReadingRecorded`) for graphs.
+///         Not connected to valve logic.
 contract WaterTelemetryLog {
     event SnapshotRecorded(
+        bytes32 indexed sectorId,
+        uint256 upstreamFlowRate,
+        uint256 downstreamFlowRate,
+        uint256 deltaQ,
+        uint256 dailyVolumeUsed,
+        uint256 timestamp
+    );
+
+    /// @notice Instant sample (window last tick, or first sample when a node joins a live chain).
+    event ReadingRecorded(
         bytes32 indexed sectorId,
         uint256 upstreamFlowRate,
         uint256 downstreamFlowRate,
@@ -31,6 +42,9 @@ contract WaterTelemetryLog {
 
     mapping(bytes32 => Snapshot) public latestSnapshot;
     mapping(bytes32 => uint256) public snapshotCount;
+    mapping(bytes32 => uint256) public readingCount;
+    /// @dev block.timestamp of last successful average snapshot (TooSoon between windows).
+    mapping(bytes32 => uint256) public lastWriteAt;
 
     error ZeroRegistry();
     error NotSectorReporter();
@@ -38,14 +52,14 @@ contract WaterTelemetryLog {
     error FlowOutOfRange();
     error NotRegistryOwner();
 
-    /// @param minIntervalSeconds_ Deploy default is 210, just under the aggregator's 4 minute snapshot period.
+    /// @param minIntervalSeconds_ Deploy default is 100, just under a 2-minute aggregator window.
     constructor(address registry_, uint256 minIntervalSeconds_) {
         if (registry_ == address(0)) revert ZeroRegistry();
         registry = IWaterQuotaRegistry(registry_);
         minIntervalSeconds = minIntervalSeconds_;
     }
 
-    /// @notice Store the latest snapshot. Flow values are scaled x100 and capped at 500 L/min.
+    /// @notice Store a window average. History of averages is SnapshotRecorded events.
     function recordSnapshot(
         bytes32 sectorId,
         uint256 upstreamFlowRate,
@@ -53,14 +67,11 @@ contract WaterTelemetryLog {
         uint256 deltaQ,
         uint256 dailyVolumeUsed
     ) external {
-        bytes32 bound = registry.reporterSector(msg.sender);
-        // bytes32(0) is not a sector. An unbound caller must not match a zero id.
-        if (bound == bytes32(0) || bound != sectorId) revert NotSectorReporter();
-        if (block.timestamp < latestSnapshot[sectorId].timestamp + minIntervalSeconds) revert TooSoon();
-        if (upstreamFlowRate > 50000 || downstreamFlowRate > 50000 || deltaQ > 50000) {
-            revert FlowOutOfRange();
-        }
+        _requireReporter(sectorId);
+        if (block.timestamp < lastWriteAt[sectorId] + minIntervalSeconds) revert TooSoon();
+        _requireFlows(upstreamFlowRate, downstreamFlowRate, deltaQ);
 
+        lastWriteAt[sectorId] = block.timestamp;
         latestSnapshot[sectorId] = Snapshot({
             upstreamFlowRate: upstreamFlowRate,
             downstreamFlowRate: downstreamFlowRate,
@@ -79,8 +90,40 @@ contract WaterTelemetryLog {
         );
     }
 
+    /// @notice Point sample for graphs. No TooSoon — caller rate-limits (one per window / on go-live).
+    /// @param sampleTs Unix seconds of the sample (reporter clock); used as the graph x-axis.
+    function recordReading(
+        bytes32 sectorId,
+        uint256 upstreamFlowRate,
+        uint256 downstreamFlowRate,
+        uint256 deltaQ,
+        uint256 dailyVolumeUsed,
+        uint256 sampleTs
+    ) external {
+        _requireReporter(sectorId);
+        _requireFlows(upstreamFlowRate, downstreamFlowRate, deltaQ);
+        readingCount[sectorId] += 1;
+        emit ReadingRecorded(
+            sectorId,
+            upstreamFlowRate,
+            downstreamFlowRate,
+            deltaQ,
+            dailyVolumeUsed,
+            sampleTs
+        );
+    }
+
     function setMinInterval(uint256 v) external {
         if (msg.sender != registry.owner()) revert NotRegistryOwner();
         minIntervalSeconds = v;
+    }
+
+    function _requireReporter(bytes32 sectorId) private view {
+        bytes32 bound = registry.reporterSector(msg.sender);
+        if (bound == bytes32(0) || bound != sectorId) revert NotSectorReporter();
+    }
+
+    function _requireFlows(uint256 up, uint256 down, uint256 dq) private pure {
+        if (up > 50000 || down > 50000 || dq > 50000) revert FlowOutOfRange();
     }
 }

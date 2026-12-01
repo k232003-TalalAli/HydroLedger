@@ -18,5 +18,10 @@ export const REGISTRY_ABI = [
 export const TELEMETRY_ABI = [
   'function latestSnapshot(bytes32) view returns (uint256 upstreamFlowRate, uint256 downstreamFlowRate, uint256 deltaQ, uint256 dailyVolumeUsed, uint256 timestamp)',
   'function snapshotCount(bytes32) view returns (uint256)',
+  'function readingCount(bytes32) view returns (uint256)',
+  'function lastWriteAt(bytes32) view returns (uint256)',
+  'function recordSnapshot(bytes32 sectorId, uint256 upstreamFlowRate, uint256 downstreamFlowRate, uint256 deltaQ, uint256 dailyVolumeUsed)',
+  'function recordReading(bytes32 sectorId, uint256 upstreamFlowRate, uint256 downstreamFlowRate, uint256 deltaQ, uint256 dailyVolumeUsed, uint256 sampleTs)',
   'event SnapshotRecorded(bytes32 indexed sectorId, uint256 upstreamFlowRate, uint256 downstreamFlowRate, uint256 deltaQ, uint256 dailyVolumeUsed, uint256 timestamp)',
+  'event ReadingRecorded(bytes32 indexed sectorId, uint256 upstreamFlowRate, uint256 downstreamFlowRate, uint256 deltaQ, uint256 dailyVolumeUsed, uint256 timestamp)',
 ] as const;

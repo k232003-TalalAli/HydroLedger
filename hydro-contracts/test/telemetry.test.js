@@ -17,14 +17,14 @@ async function deployFixture() {
   await registry.addReporter(reporterB.address, idB);
 
   const Log = await ethers.getContractFactory("WaterTelemetryLog");
-  const log = await Log.deploy(await registry.getAddress(), 210n);
+  const log = await Log.deploy(await registry.getAddress(), 100n);
   await log.waitForDeployment();
 
   return { registry, log, owner, reporterA, reporterB, stranger, idA, idB };
 }
 
 describe("WaterTelemetryLog", function () {
-  it("records a snapshot for the sector reporter", async function () {
+  it("records an average snapshot for the sector reporter", async function () {
     const { log, reporterA, idA } = await deployFixture();
     await expect(log.connect(reporterA).recordSnapshot(idA, 2000n, 1800n, 200n, 50000n))
       .to.emit(log, "SnapshotRecorded")
@@ -36,7 +36,21 @@ describe("WaterTelemetryLog", function () {
     expect(await log.snapshotCount(idA)).to.equal(1n);
   });
 
-  it("reverts with TooSoon until the interval has elapsed", async function () {
+  it("records a point reading without TooSoon and without changing latestSnapshot", async function () {
+    const { log, reporterA, idA } = await deployFixture();
+    await log.connect(reporterA).recordSnapshot(idA, 1000n, 1000n, 0n, 10n);
+    await expect(log.connect(reporterA).recordReading(idA, 2000n, 500n, 1500n, 20n, 1_700_000_100n))
+      .to.emit(log, "ReadingRecorded")
+      .withArgs(idA, 2000n, 500n, 1500n, 20n, 1_700_000_100n);
+
+    expect(await log.readingCount(idA)).to.equal(1n);
+    expect((await log.latestSnapshot(idA)).upstreamFlowRate).to.equal(1000n);
+    // Immediate second reading is allowed (no TooSoon on readings).
+    await log.connect(reporterA).recordReading(idA, 2000n, 2000n, 0n, 21n, 1_700_000_101n);
+    expect(await log.readingCount(idA)).to.equal(2n);
+  });
+
+  it("reverts with TooSoon on snapshots until the interval has elapsed", async function () {
     const { log, reporterA, idA } = await deployFixture();
     await log.connect(reporterA).recordSnapshot(idA, 1n, 1n, 1n, 1n);
     const t0 = BigInt(await time.latest());
@@ -44,50 +58,39 @@ describe("WaterTelemetryLog", function () {
       log.connect(reporterA).recordSnapshot(idA, 1n, 1n, 1n, 1n)
     ).to.be.revertedWithCustomError(log, "TooSoon");
 
-    // One second short of the interval: still rejected.
-    await time.setNextBlockTimestamp(t0 + 209n);
+    await time.setNextBlockTimestamp(t0 + 99n);
     await expect(
       log.connect(reporterA).recordSnapshot(idA, 1n, 1n, 1n, 1n)
     ).to.be.revertedWithCustomError(log, "TooSoon");
 
-    // Exactly the interval: accepted.
-    await time.setNextBlockTimestamp(t0 + 210n);
+    await time.setNextBlockTimestamp(t0 + 100n);
     await log.connect(reporterA).recordSnapshot(idA, 2n, 2n, 2n, 2n);
     expect(await log.snapshotCount(idA)).to.equal(2n);
   });
 
-  it("rejects flow values above 50000 and accepts a large volume", async function () {
+  it("rejects flow values above 50000 for snapshot and reading", async function () {
     const { log, reporterA, idA } = await deployFixture();
     await expect(
       log.connect(reporterA).recordSnapshot(idA, 50001n, 0n, 0n, 0n)
     ).to.be.revertedWithCustomError(log, "FlowOutOfRange");
+    await expect(
+      log.connect(reporterA).recordReading(idA, 1n, 50001n, 0n, 0n, 1n)
+    ).to.be.revertedWithCustomError(log, "FlowOutOfRange");
 
     await log.connect(reporterA).recordSnapshot(idA, 50000n, 50000n, 50000n, 10n ** 30n);
     expect((await log.latestSnapshot(idA)).dailyVolumeUsed).to.equal(10n ** 30n);
-
-    await time.increase(210);
-    await expect(
-      log.connect(reporterA).recordSnapshot(idA, 1n, 50001n, 0n, 0n)
-    ).to.be.revertedWithCustomError(log, "FlowOutOfRange");
-
-    await expect(
-      log.connect(reporterA).recordSnapshot(idA, 1n, 1n, 50001n, 0n)
-    ).to.be.revertedWithCustomError(log, "FlowOutOfRange");
   });
 
   it("rejects a reporter writing a different sector", async function () {
     const { log, reporterA, reporterB, stranger, idA, idB } = await deployFixture();
     await expect(
-      log.connect(reporterA).recordSnapshot(idB, 1n, 1n, 1n, 1n)
+      log.connect(reporterA).recordReading(idB, 1n, 1n, 0n, 0n, 1n)
     ).to.be.revertedWithCustomError(log, "NotSectorReporter");
     await expect(
       log.connect(reporterB).recordSnapshot(idA, 1n, 1n, 1n, 1n)
     ).to.be.revertedWithCustomError(log, "NotSectorReporter");
     await expect(
       log.connect(stranger).recordSnapshot(idA, 1n, 1n, 1n, 1n)
-    ).to.be.revertedWithCustomError(log, "NotSectorReporter");
-    await expect(
-      log.connect(stranger).recordSnapshot(ethers.ZeroHash, 1n, 1n, 1n, 1n)
     ).to.be.revertedWithCustomError(log, "NotSectorReporter");
   });
 

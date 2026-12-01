@@ -47,7 +47,7 @@ They are in `hydro-contracts\deployments\besu.json`. At the time of writing:
 
 ```text
 CONTRACT_ADDRESS            = 0xADc48A06940CB4F9066d66891170BE573b47453B
-TELEMETRY_CONTRACT_ADDRESS  = 0x597aa018401944D9D36Eca15d1ae5b5a532ABe04
+TELEMETRY_CONTRACT_ADDRESS  = 0x9Ce5460C7A51548757a0A42BCCd19c998C27188B
 ```
 
 If Laptop A ever redeploys, these change, so check the file and tell B and C the new ones.
@@ -195,7 +195,7 @@ MQTT_BROKER_URL=mqtt://127.0.0.1:1883
 RPC_URL=http://127.0.0.1:8545
 PRIVATE_KEY=PASTE_YOUR_KEY_HERE
 CONTRACT_ADDRESS=0xADc48A06940CB4F9066d66891170BE573b47453B
-TELEMETRY_CONTRACT_ADDRESS=0x597aa018401944D9D36Eca15d1ae5b5a532ABe04
+TELEMETRY_CONTRACT_ADDRESS=0x9Ce5460C7A51548757a0A42BCCd19c998C27188B
 SECTOR_ID=Sector_B
 UPSTREAM_NODE_ID=Upstream_Master
 EXPECTED_DOWNSTREAM=Sector_B
@@ -206,7 +206,7 @@ DAY_OFFSET_SECONDS=0
 EVAL_INTERVAL_SEC=2
 STALE_AFTER_SEC=10
 BREACH_CONSECUTIVE=2
-SNAPSHOT_INTERVAL_MIN=4
+SNAPSHOT_INTERVAL_MIN=2
 CHAIN_POLL_SEC=30
 STATE_DIR=./state
 ```
@@ -341,7 +341,7 @@ In `relay\.env`, set `RPC_URL=http://127.0.0.1:8545` and `REGISTRY_ADDRESS` to `
 | What | When | Log line |
 |---|---|---|
 | Daily rollover | Within 10 minutes of starting (at the next 10-minute day boundary) | `[CHAIN] Rollover confirmed.` |
-| Telemetry snapshot | 4 minutes after start, then every 4 minutes | `[CHAIN] Snapshot confirmed 0x...` |
+| Telemetry window | 2 minutes after start, then every 2 minutes | `[CHAIN] Snapshot (average) confirmed ...` then `[CHAIN] Reading (window-last) confirmed ...` |
 | Leak alert | A few seconds after a held burst | `[CHAIN] Breach confirmed 0x...` |
 
 Laptop A can bring every sector up to the current day at once with `npm run advance-day` (in `hydro-contracts`).
@@ -388,11 +388,11 @@ node scripts/admin/read-history.js Sector_B
 node scripts/admin/read-sector.js Sector_B
 ```
 
-`read-history.js` prints, in your local time zone: a "Right now" summary (valve, quota, quota day, latest snapshot), then every block grouped under the snapshot that came before it, such as snapshots, rollovers, alerts and resets.
+`read-history.js` prints, in your local time zone: a "Right now" summary (valve, quota, quota day, latest average snapshot), then every block grouped under the snapshot that came before it — averages, point readings, rollovers, alerts and resets.
 
 **What "all sectors are on the chain" looks like:**
 
-* Each of `Sector_A`, `Sector_B`, `Sector_C` shows at least one `Snapshot #...` and at least one `New quota day ... started`.
+* Each of `Sector_A`, `Sector_B`, `Sector_C` shows at least one `Snapshot #...` (and usually a following reading) and at least one `New quota day ... started`.
 * `Quota day` in the summary equals the chain's current day.
 * The block numbers you see are the same on every laptop.
 

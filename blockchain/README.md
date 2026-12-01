@@ -1,8 +1,8 @@
 # Blockchain Behind Hydroledger (`blockchain/`)
 
-The private **Hyperledger Besu** network that stores HydroLedger's audit trail: **4 QBFT validators on 3 laptops, linked by Tailscale**, chain ID **1338**, zero gas price. The smart contracts that run on it are in [`../hydro-contracts`](https://claude.ai/hydro-contracts/README.md); the system overview is in the [root README](https://claude.ai/README.md).
+The private **Hyperledger Besu** network that stores HydroLedger's audit trail: **4 QBFT validators on 3 laptops, linked by Tailscale**, chain ID **1338**, zero gas price. The smart contracts that run on it are in [`../hydro-contracts`](../hydro-contracts/README.md); the system overview is in the [root README](../README.md).
 
-Daily start-up of a laptop and the first-time setup of Laptops B and C are also covered step by step in [`../Instructions.md`](https://claude.ai/Instructions.md). This file explains what is in this folder and how to run, check and repair your node.
+Daily start-up of a laptop and the first-time setup of Laptops B and C are also covered step by step in [`../Instructions.md`](../Instructions.md). This file explains what is in this folder and how to run, check and repair your node.
 
 ---
 

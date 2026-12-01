@@ -47,6 +47,7 @@ const REGISTRY_ABI = [
 
 const TELEMETRY_ABI = [
   "function recordSnapshot(bytes32 sectorId, uint256 upstreamFlowRate, uint256 downstreamFlowRate, uint256 deltaQ, uint256 dailyVolumeUsed)",
+  "function recordReading(bytes32 sectorId, uint256 upstreamFlowRate, uint256 downstreamFlowRate, uint256 deltaQ, uint256 dailyVolumeUsed, uint256 sampleTs)",
   "error TooSoon()",
 ];
 
@@ -171,7 +172,7 @@ function loadConfig() {
     evalIntervalSec: positiveNumber("EVAL_INTERVAL_SEC", 2),
     staleAfterSec: positiveNumber("STALE_AFTER_SEC", 10),
     breachConsecutive: positiveInt("BREACH_CONSECUTIVE", 2),
-    snapshotIntervalMin: positiveNumber("SNAPSHOT_INTERVAL_MIN", 4),
+    snapshotIntervalMin: positiveNumber("SNAPSHOT_INTERVAL_MIN", 2),
     chainPollSec: positiveNumber("CHAIN_POLL_SEC", 30),
     dayLengthSeconds: positiveInt("DAY_LENGTH_SECONDS", 600), // one quota "day"; the chain value wins
     dayOffsetSeconds: nonNegativeNumber("DAY_OFFSET_SECONDS", 0),
@@ -213,6 +214,7 @@ function createState(config) {
     closeCause: CAUSE_NONE,
     chainLogged: false, // the breach write was confirmed on-chain
     chainClosedSeen: false, // after that, the chain was seen reporting a closed valve
+    reopenInFlight: false, // owner-reset path: zero marker then OPEN, do not re-enter on poll
     pendingBreach: null,
     breachSeq: 0, // identifies the current breach so a stale write cannot mark a new one
     breachCount: 0,
@@ -223,6 +225,8 @@ function createState(config) {
     chainValveClosed: null,
     mismatchLogged: false,
     fallbackLogged: false,
+    chainLive: false, // peers >= 2 ⇒ at least 3 nodes on a 4-validator mesh
+    liveReadingSent: false, // first telemetry reading after joining a live chain
     staleSignature: "",
     warmupSignature: "",
     lastWarmupLogMs: 0,
@@ -367,6 +371,12 @@ function onValveMessage(config, state, chain, payload) {
   console.log(
     "[RESET] OPEN_VALVE received — local lock stays until Bootnode / chain shows valve OPEN."
   );
+  // Pre-open zero marker (while still closed on-chain). owner-reset waits for this, then resetSector.
+  if (!config.dryRun) {
+    enqueue(chain, () => sendZeroMarker(config, state, chain, "pre-open"));
+  } else {
+    console.log("[DRY RUN] Would write pre-open zero marker on-chain.");
+  }
 }
 
 function onFlowMessage(config, state, payload) {
@@ -473,14 +483,23 @@ function evaluate(config, state, chain) {
     console.log("[SENSOR_STALE] clear");
   }
 
-  // Snapshot window: only warm and fresh ticks. With the valve closed no water moves, so the
-  // snapshot records 0 flow even if a simulator (or a faulty sensor) keeps publishing a value.
+  // Snapshot window: warm and fresh ticks only. Average goes on-chain as SnapshotRecorded;
+  // the last tick is also submitted as ReadingRecorded for graphs.
+  const sampleUp = state.locked ? 0 : upstream;
+  const sampleDown = state.locked ? 0 : downstream;
+  const sampleDq = state.locked ? 0 : Math.max(0, deltaQ);
   state.window.n += 1;
-  if (!state.locked) {
-    state.window.up += upstream;
-    state.window.down += downstream;
-    state.window.dq += deltaQ;
-  }
+  state.window.up += sampleUp;
+  state.window.down += sampleDown;
+  state.window.dq += sampleDq;
+  state.window.last = {
+    up: sampleUp,
+    down: sampleDown,
+    dq: sampleDq,
+    ts: Math.floor(now / 1000),
+  };
+
+  maybeSubmitLiveReading(config, state, chain);
 
   if (state.locked) return;
 
@@ -544,7 +563,7 @@ function triggerBreach(config, state, chain, reason, downstream, deltaQ) {
 // Snapshots
 // ---------------------------------------------------------------------------
 function flushSnapshot(config, state, chain) {
-  if (state.window.n === 0) {
+  if (state.window.n === 0 || !state.window.last) {
     console.log("[SNAPSHOT] Window empty, skipped.");
     return;
   }
@@ -556,22 +575,52 @@ function flushSnapshot(config, state, chain) {
 
   const n = state.window.n;
   const payload = {
-    upstream: scale(state.window.up / n),
-    downstream: scale(state.window.down / n),
-    deltaQ: scale(Math.max(0, state.window.dq / n)),
+    // Window average → SnapshotRecorded (audit / latestSnapshot). Not plotted on flow charts.
+    average: {
+      upstream: scale(state.window.up / n),
+      downstream: scale(state.window.down / n),
+      deltaQ: scale(Math.max(0, state.window.dq / n)),
+    },
+    // Last tick → ReadingRecorded (graphs + alert-story end).
+    last: {
+      upstream: scale(state.window.last.up),
+      downstream: scale(state.window.last.down),
+      deltaQ: scale(state.window.last.dq),
+      ts: state.window.last.ts,
+    },
     volume: scale(state.dailyVolumeUsed),
   };
   state.window = emptyWindow();
 
   if (config.dryRun) {
-    console.log("[DRY RUN] Snapshot payload:", payload);
+    console.log("[DRY RUN] Snapshot average + last reading:", payload);
     return;
   }
 
   state.snapshotBusy = true;
-  enqueue(chain, () => sendSnapshot(config, state, chain, payload)).finally(() => {
+  enqueue(chain, () => sendSnapshotWindow(config, state, chain, payload)).finally(() => {
     state.snapshotBusy = false;
   });
+}
+
+/** When this laptop joins a live mesh (≥3 of 4 nodes), submit one reading immediately. */
+function maybeSubmitLiveReading(config, state, chain) {
+  if (config.dryRun || !state.chainLive || state.liveReadingSent || state.locked) return;
+  if (missingSensors(config, state).length > 0) return;
+  if (staleSensors(config, state, Date.now()).length > 0) return;
+
+  const up = state.sensors[config.upstreamNodeId].value;
+  const down = downstreamSum(config, state);
+  const payload = {
+    upstream: scale(up),
+    downstream: scale(down),
+    deltaQ: scale(Math.max(0, up - down)),
+    volume: scale(state.dailyVolumeUsed),
+    ts: Math.floor(Date.now() / 1000),
+  };
+  state.liveReadingSent = true;
+  console.log("[CHAIN] Node live on quorum — submitting first telemetry reading.");
+  enqueue(chain, () => sendReading(config, chain, payload, "live"));
 }
 
 // ---------------------------------------------------------------------------
@@ -616,7 +665,7 @@ async function runRollover(config, state, chain) {
   // rolled it over, or an earlier attempt of ours landed), there is nothing to send.
   const stored = await readStoredDay(config, chain);
   if (stored == null) return scheduleRolloverRetry(config, state, chain, ROLLOVER_RETRY_MS, "could not read the stored day");
-  if (stored >= target) return rolloverAlreadyDone(config, state, stored, target);
+  if (stored >= target) return rolloverAlreadyDone(config, state, chain, stored, target);
 
   const result = await submitOnce(chain, "Rollover", state.rolloverTrack, (o) =>
     chain.registry.rolloverQuotaDay(config.sectorIdBytes, { ...o, gasLimit: ROLLOVER_GAS_LIMIT })
@@ -624,14 +673,14 @@ async function runRollover(config, state, chain) {
 
   if (result.status === "confirmed") {
     state.rolloverTrack = newTrack();
-    finishRollover(config, state);
+    finishRollover(config, state, chain);
     return;
   }
   if (result.status === "reverted") state.rolloverTrack = newTrack();
 
   // The send failed or was refused. Check the chain again before deciding what that means.
   const after = await readStoredDay(config, chain);
-  if (after != null && after >= target) return rolloverAlreadyDone(config, state, after, target);
+  if (after != null && after >= target) return rolloverAlreadyDone(config, state, chain, after, target);
 
   const why = `${result.status}${result.message ? ` (${result.message})` : ""}`;
   if (after != null) {
@@ -651,10 +700,10 @@ async function readStoredDay(config, chain) {
   }
 }
 
-function rolloverAlreadyDone(config, state, stored, target) {
+function rolloverAlreadyDone(config, state, chain, stored, target) {
   console.log(`[CHAIN] Rollover already done on-chain (stored day ${stored} >= ${target}). Nothing to send.`);
   state.rolloverTrack = newTrack();
-  finishRollover(config, state);
+  finishRollover(config, state, chain);
 }
 
 // Retry outside the queue so a breach write behind it is never held up.
@@ -663,13 +712,25 @@ function scheduleRolloverRetry(config, state, chain, delayMs, why) {
   setTimeout(() => enqueue(chain, () => runRollover(config, state, chain)), delayMs);
 }
 
-function finishRollover(config, state) {
+function finishRollover(config, state, chain) {
   state.rolloverQueued = false;
   console.log("[CHAIN] Rollover confirmed.");
   // Only a quota closure reopens. A leak closure stays until the owner resets it.
   if (state.locked && state.closeCause === CAUSE_QUOTA) {
-    publish(state.client, "OPEN_VALVE", "DAILY_ROLLOVER");
-    clearLock(state);
+    const reopen = () => {
+      publish(state.client, "OPEN_VALVE", "DAILY_ROLLOVER");
+      clearLock(state);
+      saveState(config, state);
+    };
+    if (chain && !config.dryRun) {
+      enqueue(chain, async () => {
+        await sendZeroMarker(config, state, chain, "pre-open");
+        reopen();
+      });
+      return;
+    }
+    reopen();
+    return;
   }
   saveState(config, state);
 }
@@ -708,8 +769,35 @@ function logPollError(err) {
   console.error("[CHAIN] Poll failed:", err.shortMessage || err.message || err);
 }
 
+/**
+ * Live mesh ≈ 3 of 4 validators: this RPC node plus ≥2 peers.
+ * When we gain quorum, the next warm/fresh evaluate() submits one ReadingRecorded.
+ */
+async function refreshChainLive(config, state, chain) {
+  try {
+    const peers = Number(await chain.provider.send("net_peerCount", []));
+    const live = peers >= 2;
+    if (live && !state.chainLive) {
+      console.log(`[CHAIN] Quorum reachable (peers=${peers}). Will submit first reading when sensors are warm.`);
+      state.liveReadingSent = false;
+    } else if (!live && state.chainLive) {
+      console.log(`[CHAIN] Quorum lost (peers=${peers}).`);
+      state.liveReadingSent = false;
+    }
+    state.chainLive = live;
+  } catch (err) {
+    if (state.chainLive) {
+      console.error("[CHAIN] Could not read peer count:", err.shortMessage || err.message || err);
+      state.chainLive = false;
+      state.liveReadingSent = false;
+    }
+  }
+}
+
 async function pollChain(config, state, chain) {
   if (config.dryRun || !chain.registry) return;
+
+  await refreshChainLive(config, state, chain);
 
   let sector;
   let leakRaw;
@@ -788,11 +876,18 @@ async function pollChain(config, state, chain) {
   // chainClosedSeen guards against reopening when the chain never closed for this breach
   // (ΔQ or volume within rounding of the threshold, so the on-chain re-check disagreed).
   if (state.locked && state.chainLogged && state.chainClosedSeen && !state.chainValveClosed) {
+    if (state.reopenInFlight) return;
+    state.reopenInFlight = true;
     console.log("[CHAIN] Owner reset observed.");
-    publish(state.client, "OPEN_VALVE", "OWNER_RESET");
-    clearLock(state);
-    state.dailyVolumeUsed = 0;
-    saveState(config, state);
+    // Chain is already open. One more zero point, then physical OPEN — chart line from last 0 to recovery.
+    enqueue(chain, async () => {
+      await sendZeroMarker(config, state, chain, "pre-open");
+      publish(state.client, "OPEN_VALVE", "OWNER_RESET");
+      clearLock(state);
+      state.dailyVolumeUsed = 0;
+      state.reopenInFlight = false;
+      saveState(config, state);
+    });
   } else if (state.locked && state.chainLogged && !state.chainClosedSeen && !state.chainValveClosed) {
     if (!state.mismatchLogged) {
       state.mismatchLogged = true;
@@ -878,6 +973,8 @@ async function sendBreach(config, state, chain, payload, seq) {
     if (result.status === "confirmed") {
       console.log(`[CHAIN] Breach confirmed ${result.message}`);
       markBreachLogged(config, state, chain, seq);
+      // Zero marker right after the valve-closed breach so the chart can span 0→0 while shut.
+      enqueue(chain, () => sendZeroMarker(config, state, chain, "close"));
       return;
     }
 
@@ -903,21 +1000,80 @@ function markBreachLogged(config, state, chain, seq) {
   saveState(config, state);
 }
 
-/** Snapshot: no retry. Skip and try again at the next interval. */
-async function sendSnapshot(config, state, chain, payload) {
-  const result = await submitOnce(chain, "Snapshot", newTrack(), (o) =>
-    chain.telemetry.recordSnapshot(config.sectorIdBytes, payload.upstream, payload.downstream, payload.deltaQ, payload.volume, { ...o, gasLimit: SNAPSHOT_GAS_LIMIT })
+/**
+ * On-chain zero-flow marker via updateSectorState (no snapshot TooSoon limit).
+ * While the valve is already closed this does not re-alert. Used so Ledger can draw:
+ *   close-zero ──(closed duration)── pre-open-zero ──(reset)── next live snapshot
+ */
+async function sendZeroMarker(config, state, chain, kind) {
+  if (config.dryRun) {
+    console.log(`[DRY RUN] Zero marker (${kind}) skipped.`);
+    return;
+  }
+  const volume = scale(state.dailyVolumeUsed);
+  const quota = scale(state.quota);
+  const result = await submitOnce(chain, `Zero:${kind}`, newTrack(), (o) =>
+    chain.registry.updateSectorState(config.sectorIdBytes, 0, 0, 0, volume, quota, o)
   );
   if (result.status === "confirmed") {
-    console.log(`[CHAIN] Snapshot confirmed ${result.message}`);
+    console.log(`[CHAIN] Zero marker (${kind}) confirmed ${result.message}`);
     return;
   }
-  const text = `${result.message || ""} ${result.err && result.err.revert ? result.err.revert.name : ""}`;
-  if (/TooSoon/i.test(text)) {
-    console.log("[CHAIN] Snapshot rejected: TooSoon");
+  console.error(`[CHAIN] Zero marker (${kind}) ${result.status}: ${result.message || ""}`);
+}
+
+/** Average snapshot, then the window's last reading for graphs. No retry on either. */
+async function sendSnapshotWindow(config, state, chain, payload) {
+  const avg = await submitOnce(chain, "Snapshot", newTrack(), (o) =>
+    chain.telemetry.recordSnapshot(
+      config.sectorIdBytes,
+      payload.average.upstream,
+      payload.average.downstream,
+      payload.average.deltaQ,
+      payload.volume,
+      { ...o, gasLimit: SNAPSHOT_GAS_LIMIT }
+    )
+  );
+  if (avg.status === "confirmed") {
+    console.log(`[CHAIN] Snapshot (average) confirmed ${avg.message}`);
+  } else {
+    const text = `${avg.message || ""} ${avg.err && avg.err.revert ? avg.err.revert.name : ""}`;
+    if (/TooSoon/i.test(text)) console.log("[CHAIN] Snapshot rejected: TooSoon");
+    else console.error(`[CHAIN] Snapshot ${avg.status}: ${avg.message || ""}`);
+  }
+
+  // Always try the last reading so graphs advance even if the average hit TooSoon.
+  await sendReading(
+    config,
+    chain,
+    {
+      upstream: payload.last.upstream,
+      downstream: payload.last.downstream,
+      deltaQ: payload.last.deltaQ,
+      volume: payload.volume,
+      ts: payload.last.ts,
+    },
+    "window-last"
+  );
+}
+
+async function sendReading(config, chain, payload, kind) {
+  const result = await submitOnce(chain, `Reading:${kind}`, newTrack(), (o) =>
+    chain.telemetry.recordReading(
+      config.sectorIdBytes,
+      payload.upstream,
+      payload.downstream,
+      payload.deltaQ,
+      payload.volume,
+      payload.ts,
+      { ...o, gasLimit: SNAPSHOT_GAS_LIMIT }
+    )
+  );
+  if (result.status === "confirmed") {
+    console.log(`[CHAIN] Reading (${kind}) confirmed ${result.message}`);
     return;
   }
-  console.error(`[CHAIN] Snapshot ${result.status}: ${result.message || ""}. Next try at the next interval.`);
+  console.error(`[CHAIN] Reading (${kind}) ${result.status}: ${result.message || ""}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -932,6 +1088,7 @@ function clearLock(state) {
   state.closeCause = CAUSE_NONE;
   state.chainLogged = false;
   state.chainClosedSeen = false;
+  state.reopenInFlight = false;
   state.pendingBreach = null;
   state.breachCount = 0;
 }
@@ -1045,7 +1202,7 @@ function atomicWrite(file, contents) {
 }
 
 function emptyWindow() {
-  return { n: 0, up: 0, down: 0, dq: 0 };
+  return { n: 0, up: 0, down: 0, dq: 0, last: null };
 }
 
 /** Same formula as the contract: (timestamp + offset) / dayLength + manual shift. */
